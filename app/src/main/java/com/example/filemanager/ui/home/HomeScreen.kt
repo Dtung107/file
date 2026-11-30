@@ -51,7 +51,6 @@ import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
 import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
-import com.example.filemanager.viewmodel.ScreenDestination
 import com.example.ui.theme.*
 import java.io.File
 
@@ -69,8 +68,7 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onNavigateToFiles: (File) -> Unit,
     onNavigateToSourcePackage: () -> Unit = {},
-    onNavigateToSettings: () -> Unit,
-    onNavigateToDualPane: () -> Unit = { viewModel.navigateTo(ScreenDestination.DualPane) }
+    onNavigateToSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val storageVolumes by viewModel.storageVolumes.collectAsState()
@@ -317,6 +315,30 @@ fun HomeScreen(
                     }
                 }
 
+                val googleTabSection: @Composable () -> Unit = {
+                    GoogleAccountPortalCard(compact = true)
+                }
+
+                val githubTabSection: @Composable () -> Unit = {
+                    GitHubExtensionSummaryCard(
+                        gitHubState = gitHubState,
+                        onOpenSettingsAndPushDialog = { showGitHubDialog = true }
+                    )
+                }
+
+                val sourcePackageTabSection: @Composable () -> Unit = {
+                    PremiumFeatureCard(
+                        title = "Tải về mã nguồn cập nhật (.ZIP)",
+                        subtitle = "Đóng gói đầy đủ tệp cập nhật & đẩy 1-chạm lên GitHub",
+                        icon = Icons.Default.Inventory2,
+                        accentColor = CyanGlow,
+                        badgeText = "MỚI",
+                        modifier = Modifier.testTag("home_source_package_card")
+                    ) {
+                        onNavigateToSourcePackage()
+                    }
+                }
+
                 val storageTabsSection: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumSectionHeader(
@@ -347,51 +369,6 @@ fun HomeScreen(
                     }
                 }
 
-                val featureCardsSection: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PremiumSectionHeader(
-                            title = "TÍNH NĂNG CHÍNH",
-                            accentColor = CyanAccent
-                        )
-
-                        PremiumFeatureCard(
-                            title = "Cửa sổ kép (Dual Pane)",
-                            subtitle = "Chia đôi màn hình, kéo thả & sao chép giữa 2 thư mục",
-                            icon = Icons.Default.Splitscreen,
-                            accentColor = ElectricBlue,
-                            modifier = Modifier.testTag("home_dual_pane_card")
-                        ) {
-                            viewModel.toggleDualPane(true)
-                            viewModel.openStorageRoot(internalDir)
-                        }
-
-                        PremiumFeatureCard(
-                            title = "Tải về mã nguồn cập nhật (.ZIP)",
-                            subtitle = "Đóng gói đầy đủ tệp cập nhật & đẩy 1-chạm lên GitHub",
-                            icon = Icons.Default.Inventory2,
-                            accentColor = CyanGlow,
-                            badgeText = "MỚI",
-                            modifier = Modifier.testTag("home_source_package_card")
-                        ) {
-                            onNavigateToSourcePackage()
-                        }
-                    }
-                }
-
-                val extensionsSection: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PremiumSectionHeader(
-                            title = "TIỆN ÍCH MỞ RỘNG (GOOGLE & GITHUB APK)",
-                            accentColor = VioletGlow
-                        )
-                        GoogleAccountPortalCard()
-                        GitHubExtensionSummaryCard(
-                            gitHubState = gitHubState,
-                            onOpenSettingsAndPushDialog = { showGitHubDialog = true }
-                        )
-                    }
-                }
-
                 if (isLandscape) {
                     Row(
                         modifier = Modifier
@@ -402,25 +379,27 @@ fun HomeScreen(
                     ) {
                         Column(
                             modifier = Modifier
-                                .weight(1.08f)
+                                .weight(1.02f)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
-                                .padding(top = 12.dp, bottom = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(top = 12.dp, bottom = 36.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             permissionBanner()
-                            storageTabsSection()
-                            featureCardsSection()
+                            googleTabSection()
+                            githubTabSection()
                         }
                         Column(
                             modifier = Modifier
-                                .weight(0.92f)
+                                .weight(0.98f)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
-                                .padding(top = 12.dp, bottom = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(top = 12.dp, bottom = 100.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            extensionsSection()
+                            sourcePackageTabSection()
+                            storageTabsSection()
+                            Spacer(modifier = Modifier.height(64.dp))
                         }
                     }
                 } else {
@@ -428,15 +407,22 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 14.dp),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (!hasPermission) {
                             item { permissionBanner() }
                         }
+                        // 1. Cổng đăng nhập tài khoản Google (tinh gọn)
+                        item { googleTabSection() }
+                        // 2. Đẩy lên GitHub tạo APK
+                        item { githubTabSection() }
+                        // 3. Tải về mã nguồn cập nhật
+                        item { sourcePackageTabSection() }
+                        // 4. Bộ nhớ trong & Thẻ nhớ SD
                         item { storageTabsSection() }
-                        item { featureCardsSection() }
-                        item { extensionsSection() }
+                        // Khoảng trống bên dưới để tích hợp thêm tiện ích mở rộng
+                        item { Spacer(modifier = Modifier.height(140.dp)) }
                     }
                 }
             }

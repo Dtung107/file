@@ -43,7 +43,6 @@ sealed class ScreenDestination {
     data class HexViewer(val file: File) : ScreenDestination()
     data class ArchiveViewer(val file: File) : ScreenDestination()
     data class MediaViewer(val file: File, val type: FileType) : ScreenDestination()
-    data object DualPane : ScreenDestination()
 }
 
 enum class DualPaneSplit {
@@ -63,7 +62,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val gitHubPushManager = GitHubApkPushManager(PrefsGitHubTokenStorage(application))
 
-    private val _currentScreen = MutableStateFlow<ScreenDestination>(ScreenDestination.Home)
+    private val _startInFilesByDefault = MutableStateFlow(prefs.getBoolean("start_in_files_by_default", false))
+    val startInFilesByDefault: StateFlow<Boolean> = _startInFilesByDefault.asStateFlow()
+
+    private val _defaultStartupFolderPath = MutableStateFlow<String?>(prefs.getString("default_startup_folder_path", null))
+    val defaultStartupFolderPath: StateFlow<String?> = _defaultStartupFolderPath.asStateFlow()
+
+    private fun resolveInitialStartupDirectory(): File {
+        val defaultRoot = Environment.getExternalStorageDirectory()
+        if (!prefs.getBoolean("start_in_files_by_default", false)) return defaultRoot
+        val savedPath = prefs.getString("default_startup_folder_path", null)
+        return savedPath?.let { File(it) }?.takeIf { it.exists() && it.isDirectory && it.canRead() } ?: defaultRoot
+    }
+
+    private val _currentScreen = MutableStateFlow<ScreenDestination>(
+        if (prefs.getBoolean("start_in_files_by_default", false)) ScreenDestination.Files else ScreenDestination.Home
+    )
     val currentScreen: StateFlow<ScreenDestination> = _currentScreen.asStateFlow()
 
     private val _navigationHistory = mutableListOf<ScreenDestination>()
@@ -71,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var secondaryLoadJob: Job? = null
 
     // Primary Pane Directory & Backstack
-    private val _currentDirectory = MutableStateFlow<File>(Environment.getExternalStorageDirectory())
+    private val _currentDirectory = MutableStateFlow<File>(resolveInitialStartupDirectory())
     val currentDirectory: StateFlow<File> = _currentDirectory.asStateFlow()
 
     private val _directoryBackStack = mutableListOf<File>()
@@ -155,6 +169,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     init {
+        if (_currentScreen.value is ScreenDestination.Files) {
+            _navigationHistory.add(ScreenDestination.Home)
+        }
         refreshStorageVolumes()
         loadDirectory(_currentDirectory.value)
         viewModelScope.launch {
@@ -193,6 +210,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             AppOrientationMode.LANDSCAPE -> AppOrientationMode.AUTO
         }
         setOrientationMode(next)
+    }
+
+    fun setAsDefaultStartupFolder(directory: File) {
+        val path = directory.absolutePath
+        prefs.edit()
+            .putBoolean("start_in_files_by_default", true)
+            .putString("default_startup_folder_path", path)
+            .apply()
+        _startInFilesByDefault.value = true
+        _defaultStartupFolderPath.value = path
+        val label = directory.name.ifEmpty { "Bộ nhớ trong" }
+        _statusMessage.value = "Đã đặt \"$label\" làm mặc định khi mở ứng dụng"
+    }
+
+    fun clearDefaultStartupFolder() {
+        prefs.edit()
+            .putBoolean("start_in_files_by_default", false)
+            .remove("default_startup_folder_path")
+            .apply()
+        _startInFilesByDefault.value = false
+        _defaultStartupFolderPath.value = null
+        _statusMessage.value = "Đã hủy mở thư mục mặc định khi khởi động"
+    }
+
+    fun toggleDefaultStartupFolder(directory: File) {
+        val isAlreadyDefault = _startInFilesByDefault.value && _defaultStartupFolderPath.value == directory.absolutePath
+        if (isAlreadyDefault) {
+            clearDefaultStartupFolder()
+        } else {
+            setAsDefaultStartupFolder(directory)
+        }
+    }
+
+    fun setStartInFilesByDefault(enabled: Boolean) {
+        if (enabled) {
+            val targetPath = _defaultStartupFolderPath.value?.takeIf { File(it).exists() }
+                ?: _currentDirectory.value.absolutePath
+            setAsDefaultStartupFolder(File(targetPath))
+        } else {
+            prefs.edit().putBoolean("start_in_files_by_default", false).apply()
+            _startInFilesByDefault.value = false
+            _statusMessage.value = "Sẽ mở Trang chủ tổng quan khi khởi động ứng dụng"
+        }
     }
 
     fun initFromWindowIntent(startInFiles: Boolean, initialPath: String?) {
@@ -534,13 +594,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dual Pane Helpers
+    // Dual Pane disabled per user request
     fun toggleDualPane(enable: Boolean? = null) {
-        val newVal = enable ?: !_isDualPaneMode.value
-        _isDualPaneMode.value = newVal
-        if (newVal && _secondaryFileItems.value.isEmpty()) {
-            loadSecondaryDirectory(_secondaryDirectory.value)
-        }
+        _isDualPaneMode.value = false
     }
 
     fun toggleDualPaneSplit() {

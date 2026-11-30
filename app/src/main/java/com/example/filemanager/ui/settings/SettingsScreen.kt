@@ -43,6 +43,8 @@ fun SettingsScreen(
     val isGridView by viewModel.isGridView.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
     val currentDirectory by viewModel.currentDirectory.collectAsState()
+    val startInFilesByDefault by viewModel.startInFilesByDefault.collectAsState()
+    val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
     val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
     var showGitHubDialog by remember { mutableStateOf(false) }
 
@@ -161,6 +163,33 @@ fun SettingsScreen(
                                     checked = isGridView,
                                     onCheckedChange = { viewModel.toggleGridView() },
                                     colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldAccent)
+                                )
+                            }
+
+                            HorizontalDivider(color = CharcoalDivider, modifier = Modifier.padding(vertical = 10.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Mở thẳng trình xem tệp khi khởi động", color = TextPrimary, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = if (startInFilesByDefault && !defaultStartupFolderPath.isNullOrBlank()) {
+                                            "Mặc định: $defaultStartupFolderPath"
+                                        } else {
+                                            "Tắt • Mở Trang chủ tổng quan khi mở ứng dụng"
+                                        },
+                                        color = if (startInFilesByDefault) CyanAccent else TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = startInFilesByDefault,
+                                    onCheckedChange = { viewModel.setStartInFilesByDefault(it) },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldAccent),
+                                    modifier = Modifier.testTag("settings_start_in_files_switch")
                                 )
                             }
 

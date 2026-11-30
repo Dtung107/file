@@ -81,7 +81,8 @@ fun openExternalUrl(context: Context, url: String) {
  */
 @Composable
 fun GoogleAccountPortalCard(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val context = LocalContext.current
     val authState by GoogleAuthManager.authState.collectAsState()
@@ -109,58 +110,62 @@ fun GoogleAccountPortalCard(
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            if (!compact || currentProfile == null) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ElectricBlue.copy(alpha = 0.16f),
-                        modifier = Modifier.size(34.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.AccountCircle,
-                                contentDescription = "Tài khoản Google",
-                                tint = ElectricBlue,
-                                modifier = Modifier.size(20.dp)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ElectricBlue.copy(alpha = 0.16f),
+                            modifier = Modifier.size(if (compact) 30.dp else 34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountCircle,
+                                    contentDescription = "Tài khoản Google",
+                                    tint = ElectricBlue,
+                                    modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(if (compact) 8.dp else 10.dp))
+                        Column {
+                            Text(
+                                text = if (compact) "Cổng đăng nhập Google" else "Cổng đăng nhập tài khoản Google",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = if (compact) 13.sp else 14.sp
                             )
+                            if (!compact) {
+                                Text(
+                                    text = "Tùy chọn • Quản lý tệp offline vẫn hoạt động đầy đủ",
+                                    color = TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (currentProfile != null) ColorSuccessGreen.copy(alpha = 0.16f) else CharcoalSurfaceVariant
+                    ) {
                         Text(
-                            text = "Cổng đăng nhập tài khoản Google",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "Tùy chọn • Quản lý tệp offline vẫn hoạt động đầy đủ",
-                            color = TextMuted,
-                            fontSize = 11.sp
+                            text = if (currentProfile != null) "Đã kết nối" else "Tùy chọn",
+                            color = if (currentProfile != null) ColorSuccessGreen else TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (currentProfile != null) ColorSuccessGreen.copy(alpha = 0.16f) else CharcoalSurfaceVariant
-                ) {
-                    Text(
-                        text = if (currentProfile != null) "Đã kết nối" else "Tùy chọn",
-                        color = if (currentProfile != null) ColorSuccessGreen else TextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
                 }
             }
 
@@ -261,68 +266,124 @@ fun GoogleAccountPortalCard(
                     )
                 }
             } else if (currentProfile == null) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { GoogleAuthManager.signInWithGoogle(context) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricBlue,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("google_sign_in_button")
+                if (compact) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Login,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Đăng nhập tài khoản Google",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
-                        )
-                    }
+                        Button(
+                            onClick = { GoogleAuthManager.signInWithGoogle(context) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElectricBlue,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("google_sign_in_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Login,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Đăng nhập Google",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                    OutlinedButton(
-                        onClick = { GoogleAuthManager.signInWithGoogleWebOAuth(context) },
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("google_web_oauth_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Launch,
-                            contentDescription = "Đăng nhập Google qua trình duyệt",
-                            tint = CyanAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Đăng nhập Google qua trình duyệt (Dự phòng)",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
+                        OutlinedButton(
+                            onClick = { GoogleAuthManager.signInWithGoogleWebOAuth(context) },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("google_web_oauth_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Launch,
+                                contentDescription = "Đăng nhập Google qua trình duyệt",
+                                tint = CyanAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Trình duyệt",
+                                color = TextSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { GoogleAuthManager.signInWithGoogle(context) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElectricBlue,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("google_sign_in_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Login,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Đăng nhập tài khoản Google",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { GoogleAuthManager.signInWithGoogleWebOAuth(context) },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("google_web_oauth_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Launch,
+                                contentDescription = "Đăng nhập Google qua trình duyệt",
+                                tint = CyanAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Đăng nhập Google qua trình duyệt (Dự phòng)",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
             } else {
-                Surface(
-                    color = CharcoalSurfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                if (compact) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(ElectricBlue.copy(alpha = 0.25f)),
                             contentAlignment = Alignment.Center
@@ -339,11 +400,10 @@ fun GoogleAccountPortalCard(
                                     text = currentProfile.displayName.firstOrNull()?.uppercase() ?: "G",
                                     color = ElectricBlue,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
+                                    fontSize = 14.sp
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = currentProfile.displayName,
@@ -361,6 +421,71 @@ fun GoogleAccountPortalCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = ColorSuccessGreen.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "Đã kết nối",
+                                color = ColorSuccessGreen,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = CharcoalSurfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(ElectricBlue.copy(alpha = 0.25f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!currentProfile.photoUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = currentProfile.photoUrl,
+                                        contentDescription = "Ảnh đại diện Google",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        text = currentProfile.displayName.firstOrNull()?.uppercase() ?: "G",
+                                        color = ElectricBlue,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentProfile.displayName,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = currentProfile.email.ifBlank { currentProfile.uid },
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -372,6 +497,7 @@ fun GoogleAccountPortalCard(
                         onClick = { GoogleAuthManager.switchAccount(context) },
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = if (compact) 10.dp else 16.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -381,13 +507,13 @@ fun GoogleAccountPortalCard(
                             imageVector = Icons.Default.SwitchAccount,
                             contentDescription = null,
                             tint = CyanAccent,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Chọn tài khoản khác",
+                            text = if (compact) "Đổi tài khoản" else "Chọn tài khoản khác",
                             color = TextPrimary,
-                            fontSize = 12.sp,
+                            fontSize = if (compact) 11.5.sp else 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -397,6 +523,7 @@ fun GoogleAccountPortalCard(
                         onClick = { GoogleAuthManager.signOut(context) },
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, ColorErrorRed.copy(alpha = 0.5f)),
+                        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 16.dp, vertical = 0.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("google_sign_out_button")
@@ -405,13 +532,13 @@ fun GoogleAccountPortalCard(
                             imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                             contentDescription = "Đăng xuất Google",
                             tint = ColorErrorRed,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Đăng xuất",
                             color = ColorErrorRed,
-                            fontSize = 12.sp
+                            fontSize = if (compact) 11.5.sp else 12.sp
                         )
                     }
                 }

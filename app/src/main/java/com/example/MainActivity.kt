@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.filemanager.ui.analyzer.AnalyzerScreen
-import com.example.filemanager.ui.dualpane.DualPaneScreen
 import com.example.filemanager.ui.explorer.FileExplorerScreen
 import com.example.filemanager.ui.gamedata.GameDataScreen
 import com.example.filemanager.ui.home.HomeScreen
@@ -300,8 +299,7 @@ fun MainAppContainer(viewModel: MainViewModel) {
                             viewModel.navigateTo(ScreenDestination.Files)
                         },
                         onNavigateToSourcePackage = { viewModel.navigateTo(ScreenDestination.SourcePackage) },
-                        onNavigateToSettings = { viewModel.navigateTo(ScreenDestination.Settings) },
-                        onNavigateToDualPane = { viewModel.navigateTo(ScreenDestination.DualPane) }
+                        onNavigateToSettings = { viewModel.navigateTo(ScreenDestination.Settings) }
                     )
                 }
 
@@ -399,14 +397,6 @@ fun MainAppContainer(viewModel: MainViewModel) {
                         file = screen.file,
                         fileType = screen.type,
                         onBack = { viewModel.navigateBack() }
-                    )
-                }
-
-                is ScreenDestination.DualPane -> {
-                    DualPaneScreen(
-                        viewModel = viewModel,
-                        onBack = { viewModel.navigateBack() },
-                        onOpenFile = { fileItem -> viewModel.openFile(fileItem) }
                     )
                 }
                     }

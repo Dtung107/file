@@ -142,6 +142,8 @@ fun FileExplorerScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val operationProgress by viewModel.operationProgress.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
+    val startInFilesByDefault by viewModel.startInFilesByDefault.collectAsState()
+    val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
 
     var isSearching by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
@@ -292,6 +294,7 @@ fun FileExplorerScreen(
     }
 
     val activeDir = if (isDualPane && activePaneIndex == 1) secondaryDir else currentDir
+    val isCurrentDirStartupDefault = startInFilesByDefault && defaultStartupFolderPath == activeDir.absolutePath
     val activeDisplayedItems = remember(isDualPane, activePaneIndex, displayedItems, displayedSecondaryItems) {
         if (isDualPane && activePaneIndex == 1) displayedSecondaryItems else displayedItems
     }
@@ -416,17 +419,6 @@ fun FileExplorerScreen(
                     onClick = {
                         coroutineScope.launch { drawerState.close() }
                         openNewAppWindow(context, currentDir.absolutePath)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Splitscreen, null, tint = ElectricBlue) },
-                    label = { Text("Mở chia đôi màn hình (Dual Pane)", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        viewModel.navigateTo(ScreenDestination.DualPane)
                     },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
@@ -675,8 +667,9 @@ fun FileExplorerScreen(
                                     text = if (activeCategoryTitle != null) "Bộ lọc danh mục" else currentDir.absolutePath,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    color = CyanAccent,
-                                    fontSize = 11.sp
+                                    color = Color(0xFF64E9FF),
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.5.sp
                                 )
                             }
                         }
@@ -789,6 +782,30 @@ fun FileExplorerScreen(
                                 )
                                 HorizontalDivider(color = DocumentsUIDivider)
                                 DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isCurrentDirStartupDefault) {
+                                                "Hủy mặc định khi mở ứng dụng"
+                                            } else {
+                                                "Đặt thư mục này làm mặc định khi mở ứng dụng"
+                                            },
+                                            color = if (isCurrentDirStartupDefault) ColorSuccessGreen else GoldAccent,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isCurrentDirStartupDefault) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                                            contentDescription = null,
+                                            tint = if (isCurrentDirStartupDefault) ColorSuccessGreen else GoldAccent
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.toggleDefaultStartupFolder(activeDir)
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Mở cửa sổ mới (2 ứng dụng độc lập)", color = CyanAccent) },
                                     leadingIcon = { Icon(Icons.Default.Launch, null, tint = CyanAccent) },
                                     onClick = {
@@ -796,24 +813,6 @@ fun FileExplorerScreen(
                                         openNewAppWindow(context, currentDir.absolutePath)
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(if (isDualPane) "Tắt chia đôi màn hình" else "Chia đôi màn hình (Dual Pane)", color = ElectricBlue) },
-                                    leadingIcon = { Icon(Icons.Default.Splitscreen, null, tint = ElectricBlue) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        viewModel.toggleDualPane()
-                                    }
-                                )
-                                if (isDualPane) {
-                                    DropdownMenuItem(
-                                        text = { Text("Đổi chiều chia đôi (Dọc / Ngang)", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.ScreenRotation, null, tint = TextPrimary) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            viewModel.toggleDualPaneSplit()
-                                        }
-                                    )
-                                }
                                 HorizontalDivider(color = DocumentsUIDivider)
                                 DropdownMenuItem(
                                     text = { Text("Làm mới danh sách", color = TextPrimary) },
@@ -988,12 +987,63 @@ fun FileExplorerScreen(
                     }
                 }
 
-                // Breadcrumb Path Bar (if in subfolder)
+                // Bright Breadcrumb Path Bar + Set as Default Startup Folder toggle
                 if (activeCategoryTitle == null) {
-                    PathBreadcrumbsBar(
-                        currentDir = currentDir,
-                        onNavigateTo = { viewModel.enterDirectory(it) }
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PathBreadcrumbsBar(
+                            currentDir = currentDir,
+                            onNavigateTo = { viewModel.enterDirectory(it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = if (isCurrentDirStartupDefault) {
+                                ColorSuccessGreen.copy(alpha = 0.16f)
+                            } else {
+                                Color(0xFF0E223D)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isCurrentDirStartupDefault) {
+                                    ColorSuccessGreen.copy(alpha = 0.7f)
+                                } else {
+                                    Color(0xFF64E9FF).copy(alpha = 0.55f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .wrapContentWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { viewModel.toggleDefaultStartupFolder(activeDir) }
+                                .testTag("set_default_startup_folder_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrentDirStartupDefault) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                                    contentDescription = if (isCurrentDirStartupDefault) "Đang mở mặc định khi khởi động" else "Đặt làm mặc định khi mở ứng dụng",
+                                    tint = if (isCurrentDirStartupDefault) ColorSuccessGreen else Color(0xFFFFDF6B),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (isCurrentDirStartupDefault) "Mặc định" else "Đặt mặc định",
+                                    color = if (isCurrentDirStartupDefault) ColorSuccessGreen else Color(0xFFF3F8FF),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 4. Main Body: Single Pane or Dual-Pane Split Screen
@@ -2255,7 +2305,8 @@ private fun SubheaderRow(
 @Composable
 private fun PathBreadcrumbsBar(
     currentDir: File,
-    onNavigateTo: (File) -> Unit
+    onNavigateTo: (File) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val rootPath = android.os.Environment.getExternalStorageDirectory().absolutePath
     val segments = remember(currentDir) {
@@ -2269,12 +2320,11 @@ private fun PathBreadcrumbsBar(
         list
     }
 
-    if (segments.size > 1) {
+    if (segments.isNotEmpty()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+                .padding(horizontal = 2.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             segments.forEachIndexed { index, seg ->
@@ -2282,22 +2332,23 @@ private fun PathBreadcrumbsBar(
                 val isLast = index == segments.size - 1
                 Text(
                     text = name,
-                    color = if (isLast) TextPrimary else ElectricBlue,
+                    color = if (isLast) Color(0xFFFFDF6B) else Color(0xFF64E9FF),
                     style = MaterialTheme.typography.labelSmall,
-                    fontSize = 12.sp,
-                    fontWeight = if (isLast) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 13.sp,
+                    fontWeight = if (isLast) FontWeight.Bold else FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { onNavigateTo(seg) }
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 5.dp, vertical = 6.dp)
                 )
                 if (!isLast) {
                     Text(
                         text = "/",
-                        color = TextMuted,
+                        color = Color(0xFFDCE8FF),
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 1.dp)
                     )
                 }
             }
