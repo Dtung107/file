@@ -1,19 +1,31 @@
 package com.example.filemanager.ui.source
 
-import android.content.ContentValues
-import android.content.Context
-import android.content.Intent
-import android.media.MediaScannerConnection
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
-import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -21,9 +33,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,36 +77,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
 import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
 import com.example.filemanager.viewmodel.MainViewModel
-import com.example.ui.theme.*
+import com.example.ui.theme.CharcoalBackground
+import com.example.ui.theme.CharcoalSurface
+import com.example.ui.theme.CharcoalSurfaceHighlight
+import com.example.ui.theme.ColorSuccessGreen
+import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.ObsidianCardTop
+import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletGlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
-
-private const val BUNDLED_SOURCE_ASSET = "filemanagerpro-updated-source.zip"
-private const val EXPORT_FILE_NAME = "FileManagerPro-Source-Updated.zip"
-
-private data class PackagedEntryInfo(
-    val path: String,
-    val sizeBytes: Long
-)
-
-private data class PackagedSourceSummary(
-    val totalFiles: Int = 0,
-    val totalUncompressedBytes: Long = 0L,
-    val zipBytes: Long = 0L,
-    val highlightedFiles: List<PackagedEntryInfo> = emptyList(),
-    val isReady: Boolean = false
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +119,7 @@ fun SourcePackageScreen(
     var exportedZipFile by remember { mutableStateOf<File?>(null) }
     var savedDisplayPath by remember { mutableStateOf<String?>(null) }
     var showGitHubDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
 
     BackHandler { onBack() }
 
@@ -95,7 +130,7 @@ fun SourcePackageScreen(
             isExporting = true
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    writeBundledZipToUri(context, targetUri)
+                    SourcePackageHelper.writeZipToUri(context, targetUri, exportedZipFile ?: summary.sourceFile)
                 }
                 isExporting = false
                 if (result != null) {
@@ -109,11 +144,43 @@ fun SourcePackageScreen(
         }
     }
 
+    val openFallbackZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { sourceUri: Uri? ->
+        if (sourceUri != null) {
+            isScanning = true
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    SourcePackageHelper.importZipFromUri(context, sourceUri)
+                }
+                if (imported != null) {
+                    exportedZipFile = imported
+                    savedDisplayPath = imported.absolutePath
+                    summary = withContext(Dispatchers.IO) {
+                        SourcePackageHelper.inspectAvailableSourcePackage(
+                            context,
+                            preferredFile = imported,
+                            preferredOrigin = SourcePackageOrigin.CUSTOM_IMPORTED
+                        )
+                    }
+                    snackbarHostState.showSnackbar("Đã nạp gói mã nguồn .ZIP dự phòng thành công")
+                } else {
+                    snackbarHostState.showSnackbar("Tệp đã chọn không hợp lệ")
+                }
+                isScanning = false
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
-            inspectBundledSourceZip(context)
+            SourcePackageHelper.inspectAvailableSourcePackage(context)
         }
         summary = loaded
+        if (loaded.sourceFile != null) {
+            exportedZipFile = loaded.sourceFile
+            savedDisplayPath = loaded.sourceFile.absolutePath
+        }
         isScanning = false
     }
 
@@ -225,23 +292,26 @@ fun SourcePackageScreen(
                                             text = if (isScanning) {
                                                 "Đang kiểm tra gói mã nguồn..."
                                             } else if (summary.isReady) {
-                                                "${summary.totalFiles} tệp • Nén ${FileItem.formatBytes(summary.zipBytes)} (Gốc ${FileItem.formatBytes(summary.totalUncompressedBytes)})"
+                                                "${summary.totalFiles} tệp • Nén ${FileItem.formatBytes(summary.zipBytes)} • ${summary.origin.label}"
                                             } else {
-                                                "Chưa tìm thấy tệp đóng gói"
+                                                "Chưa tìm thấy tệp đóng gói — dùng Cửa sổ dự phòng bên dưới"
                                             },
-                                            color = CyanAccent,
+                                            color = if (summary.isReady || isScanning) CyanAccent else GoldAccent,
                                             fontSize = 11.5.sp
                                         )
                                     }
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = ColorSuccessGreen.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, ColorSuccessGreen.copy(alpha = 0.45f))
+                                    color = (if (summary.isReady) ColorSuccessGreen else GoldAccent).copy(alpha = 0.16f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        (if (summary.isReady) ColorSuccessGreen else GoldAccent).copy(alpha = 0.45f)
+                                    )
                                 ) {
                                     Text(
-                                        text = "100% READY",
-                                        color = ColorSuccessGreen,
+                                        text = if (summary.isReady) "100% READY" else "DỰ PHÒNG",
+                                        color = if (summary.isReady) ColorSuccessGreen else GoldAccent,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -250,7 +320,7 @@ fun SourcePackageScreen(
                             }
 
                             Text(
-                                text = "Bao gồm toàn bộ mã nguồn Kotlin/Compose giao diện Dark Premium mới, hỗ trợ 2 cửa sổ độc lập, xoay màn hình tự động, biểu tượng launcher và workflow GitHub Actions build .APK.",
+                                text = "Bao gồm toàn bộ mã nguồn Kotlin/Compose giao diện Dark Premium, trình chỉnh sửa Hex Editor, quản lý file nén, xoay màn hình tự động, biểu tượng launcher và workflow GitHub Actions build .APK.",
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
@@ -263,7 +333,10 @@ fun SourcePackageScreen(
                                         isExporting = true
                                         scope.launch {
                                             val result = withContext(Dispatchers.IO) {
-                                                exportSourceZipToDevice(context)
+                                                SourcePackageHelper.exportSourceZipToDevice(
+                                                    context,
+                                                    exportedZipFile ?: summary.sourceFile
+                                                )
                                             }
                                             isExporting = false
                                             if (result != null) {
@@ -274,9 +347,11 @@ fun SourcePackageScreen(
                                                 snackbarHostState.showSnackbar("Không thể xuất tệp .zip mã nguồn")
                                             }
                                         }
+                                    } else if (!summary.isReady) {
+                                        showBackupDialog = true
                                     }
                                 },
-                                enabled = !isExporting && summary.isReady,
+                                enabled = !isExporting,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color.Transparent,
                                     contentColor = Color.Black
@@ -304,42 +379,75 @@ fun SourcePackageScreen(
                                     Text("Đang lưu tệp .ZIP...", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Default.Download,
+                                        imageVector = if (summary.isReady) Icons.Default.Download else Icons.Default.Backup,
                                         contentDescription = null,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Tải về mã nguồn cập nhật (.ZIP)",
+                                        text = if (summary.isReady) {
+                                            "Tải về mã nguồn cập nhật (.ZIP)"
+                                        } else {
+                                            "Mở Cửa sổ dự phòng (Tải từ GitHub / Máy)"
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.5.sp
                                     )
                                 }
                             }
 
-                            // Choose Custom Save Location (SAF CreateDocument)
-                            OutlinedButton(
-                                onClick = {
-                                    if (!isExporting && summary.isReady) {
-                                        createDocumentLauncher.launch(EXPORT_FILE_NAME)
-                                    }
-                                },
-                                enabled = !isExporting && summary.isReady,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("save_as_updated_source_zip_button")
+                            // Choose Custom Save Location (SAF CreateDocument) or Pick Fallback ZIP
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.DriveFileMove, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Lưu chọn vị trí (.ZIP) / Google Drive",
-                                    color = CyanAccent,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.5.sp
-                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!isExporting && summary.isReady) {
+                                            createDocumentLauncher.launch(EXPORT_FILE_NAME)
+                                        } else if (!summary.isReady) {
+                                            openFallbackZipLauncher.launch(
+                                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                                            )
+                                        }
+                                    },
+                                    enabled = !isExporting,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("save_as_updated_source_zip_button")
+                                ) {
+                                    Icon(Icons.Default.DriveFileMove, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (summary.isReady) "Lưu vị trí khác / Drive" else "Chọn .ZIP trên máy",
+                                        color = CyanAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { showBackupDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("open_backup_window_button")
+                                ) {
+                                    Icon(Icons.Default.Backup, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Dự phòng",
+                                        color = GoldAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -364,7 +472,7 @@ fun SourcePackageScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Lưu ý AI Studio Preview: Khi bấm tải về trên bản xem trước trình duyệt, tệp lưu vào Download/ của máy ảo đám mây chứ không tự tải về Chrome điện thoại. Để lấy mã nguồn & file .APK cài trực tiếp lên điện thoại, hãy dùng nút \"Đẩy gói này lên GitHub & Tạo APK\" bên dưới.",
+                                text = "Lưu ý AI Studio Preview: Bản xem trước trình duyệt lưu tệp vào Download/ của máy ảo đám mây. Hãy mở \"Cửa sổ dự phòng\" hoặc dùng nút \"Đẩy gói này lên GitHub & Tạo APK\" để đồng bộ trực tiếp mã nguồn mới và file .APK về điện thoại.",
                                 color = TextSecondary,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp
@@ -395,7 +503,7 @@ fun SourcePackageScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Đã lưu gói mã nguồn thành công",
+                                        text = "Gói mã nguồn sẵn sàng sử dụng",
                                         color = ColorSuccessGreen,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
@@ -424,7 +532,7 @@ fun SourcePackageScreen(
                                         Text("Xem tệp ZIP", color = CyanGlow, fontSize = 12.sp)
                                     }
                                     OutlinedButton(
-                                        onClick = { shareExportedZip(context, savedFile) },
+                                        onClick = { SourcePackageHelper.shareExportedZip(context, savedFile) },
                                         shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.6f)),
                                         modifier = Modifier
@@ -449,6 +557,17 @@ fun SourcePackageScreen(
                         )
 
                         PremiumFeatureCard(
+                            title = "Cửa sổ dự phòng: Tải & Đồng bộ mã nguồn",
+                            subtitle = "Tải từ GitHub về máy, xuất ra Drive hoặc đẩy cập nhật từ AI Studio Preview",
+                            icon = Icons.Default.Backup,
+                            accentColor = CyanGlow,
+                            badgeText = "DỰ PHÒNG",
+                            modifier = Modifier.testTag("source_screen_backup_window_card")
+                        ) {
+                            showBackupDialog = true
+                        }
+
+                        PremiumFeatureCard(
                             title = "Đẩy gói này lên GitHub & Tạo APK",
                             subtitle = "Tự động chọn tệp .ZIP cập nhật & mở cài đặt đẩy 1-Chạm",
                             icon = Icons.Default.RocketLaunch,
@@ -457,7 +576,7 @@ fun SourcePackageScreen(
                         ) {
                             scope.launch {
                                 val prepared = exportedZipFile ?: withContext(Dispatchers.IO) {
-                                    prepareInternalZipCopy(context)
+                                    SourcePackageHelper.prepareWorkingZipCopy(context, summary.sourceFile)
                                 }
                                 if (prepared != null) {
                                     exportedZipFile = prepared
@@ -465,7 +584,7 @@ fun SourcePackageScreen(
                                     viewModel.gitHubPushManager.updateRepoAndFolderPreferences(repo, prepared.absolutePath)
                                     showGitHubDialog = true
                                 } else {
-                                    snackbarHostState.showSnackbar("Không chuẩn bị được tệp mã nguồn")
+                                    showBackupDialog = true
                                 }
                             }
                         }
@@ -484,7 +603,7 @@ fun SourcePackageScreen(
                                     publicDownloads
                                 } else {
                                     val prepared = exportedZipFile ?: withContext(Dispatchers.IO) {
-                                        prepareInternalZipCopy(context)
+                                        SourcePackageHelper.prepareWorkingZipCopy(context, summary.sourceFile)
                                     }
                                     prepared?.parentFile ?: publicDownloads
                                 }
@@ -576,6 +695,21 @@ fun SourcePackageScreen(
             onDismiss = { showGitHubDialog = false }
         )
     }
+
+    if (showBackupDialog) {
+        BackupSourceDownloadDialog(
+            pushManager = viewModel.gitHubPushManager,
+            onDismiss = { showBackupDialog = false },
+            onPackageUpdated = { updatedSummary, updatedFile ->
+                summary = updatedSummary
+                if (updatedFile != null) {
+                    exportedZipFile = updatedFile
+                    savedDisplayPath = updatedFile.absolutePath
+                }
+            },
+            onOpenArchiveViewer = onOpenArchiveViewer
+        )
+    }
 }
 
 @Composable
@@ -619,140 +753,5 @@ private fun PackagedEntryRow(entry: PackagedEntryInfo) {
                 fontSize = 11.sp
             )
         }
-    }
-}
-
-private fun inspectBundledSourceZip(context: Context): PackagedSourceSummary {
-    return try {
-        val zipBytesArray = context.assets.open(BUNDLED_SOURCE_ASSET).use { it.readBytes() }
-        val zipSize = zipBytesArray.size.toLong()
-
-        val allEntries = mutableListOf<PackagedEntryInfo>()
-        var totalUncompressed = 0L
-        val buffer = ByteArray(8192)
-        ZipInputStream(zipBytesArray.inputStream()).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    var sz = entry.size
-                    if (sz < 0L) {
-                        var counted = 0L
-                        while (true) {
-                            val read = zis.read(buffer)
-                            if (read <= 0) break
-                            counted += read
-                        }
-                        sz = counted
-                    }
-                    totalUncompressed += sz
-                    allEntries.add(PackagedEntryInfo(entry.name, sz))
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-
-        val prioritized = allEntries.sortedWith(
-            compareBy<PackagedEntryInfo>(
-                { !(it.path.startsWith(".github") || it.path.contains("keystore") || it.path.endsWith("gradle.properties")) },
-                { !(it.path.endsWith(".kt") || it.path.endsWith(".kts")) },
-                { it.path }
-            )
-        ).take(40)
-
-        PackagedSourceSummary(
-            totalFiles = allEntries.size,
-            totalUncompressedBytes = totalUncompressed,
-            zipBytes = zipSize,
-            highlightedFiles = prioritized,
-            isReady = allEntries.isNotEmpty()
-        )
-    } catch (_: Exception) {
-        PackagedSourceSummary(isReady = false)
-    }
-}
-
-private fun prepareInternalZipCopy(context: Context): File? {
-    return try {
-        val exportDir = File(context.filesDir, "exports").apply { mkdirs() }
-        val localFile = File(exportDir, EXPORT_FILE_NAME)
-        context.assets.open(BUNDLED_SOURCE_ASSET).use { input ->
-            FileOutputStream(localFile).use { output ->
-                input.copyTo(output)
-            }
-        }
-        localFile
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun writeBundledZipToUri(context: Context, targetUri: Uri): Pair<File, String>? {
-    val localCopy = prepareInternalZipCopy(context) ?: return null
-    return try {
-        context.contentResolver.openOutputStream(targetUri)?.use { out ->
-            localCopy.inputStream().use { it.copyTo(out) }
-        } ?: return null
-        val display = targetUri.lastPathSegment ?: EXPORT_FILE_NAME
-        localCopy to display
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun exportSourceZipToDevice(context: Context): Pair<File, String>? {
-    val localCopy = prepareInternalZipCopy(context) ?: return null
-    return try {
-        // 1. Prefer clean direct overwrite in /storage/emulated/0/Download/ when writable (avoids (1)/(2) duplicates)
-        val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (publicDownloads != null && (publicDownloads.exists() || publicDownloads.mkdirs()) && publicDownloads.canWrite()) {
-            val target = File(publicDownloads, EXPORT_FILE_NAME)
-            localCopy.copyTo(target, overwrite = true)
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(target.absolutePath),
-                arrayOf("application/zip"),
-                null
-            )
-            return target to "Download/$EXPORT_FILE_NAME (${target.absolutePath})"
-        }
-
-        // 2. Fallback via MediaStore Downloads (scoped storage API 29+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, EXPORT_FILE_NAME)
-                put(MediaStore.Downloads.MIME_TYPE, "application/zip")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                resolver.openOutputStream(uri)?.use { out ->
-                    localCopy.inputStream().use { it.copyTo(out) }
-                }
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                return localCopy to "Download/$EXPORT_FILE_NAME"
-            }
-        }
-        localCopy to localCopy.absolutePath
-    } catch (_: Exception) {
-        localCopy to localCopy.absolutePath
-    }
-}
-
-private fun shareExportedZip(context: Context, zipFile: File) {
-    try {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zipFile)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/zip"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, EXPORT_FILE_NAME)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(shareIntent, "Chia sẻ mã nguồn cập nhật (.ZIP)"))
-    } catch (_: Exception) {
     }
 }

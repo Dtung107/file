@@ -169,7 +169,8 @@ object HexEditor {
                         }
                     }
 
-                    currentFileOffset += (bytesRead - overlap).coerceAtLeast(0)
+                    if (bytesRead <= overlap) break
+                    currentFileOffset += (bytesRead - overlap).coerceAtLeast(1)
                     if (raf.filePointer < raf.length() && overlap > 0) {
                         raf.seek(currentFileOffset)
                     }
@@ -182,6 +183,22 @@ object HexEditor {
         }
     }
 
+    fun parseHexByte(input: String): Byte? {
+        val cleaned = input.trim()
+            .removePrefix("0x")
+            .removePrefix("0X")
+            .replace(" ", "")
+        if (cleaned.isEmpty() || cleaned.length > 2) return null
+        val value = cleaned.toIntOrNull(16) ?: return null
+        if (value !in 0..0xFF) return null
+        return value.toByte()
+    }
+
+    fun formatAsciiChar(byte: Byte): Char {
+        val unsigned = byte.toInt() and 0xFF
+        return if (unsigned in 32..126) unsigned.toChar() else '·'
+    }
+
     suspend fun saveModifiedByte(
         sourceFile: File,
         targetFile: File,
@@ -189,15 +206,46 @@ object HexEditor {
         newByte: Byte
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            // If target is different, copy first
             if (sourceFile.absolutePath != targetFile.absolutePath) {
                 sourceFile.copyTo(targetFile, overwrite = true)
             }
+            val length = targetFile.length()
+            if (offset < 0 || offset >= length) {
+                return@withContext Result.failure(IllegalArgumentException("Offset $offset nằm ngoài kích thước tệp ($length bytes)"))
+            }
             RandomAccessFile(targetFile, "rw").use { raf ->
                 raf.seek(offset)
-                raf.write(newByte.toInt())
+                raf.write(newByte.toInt() and 0xFF)
             }
             Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveModifiedBytes(
+        targetFile: File,
+        modifiedBytes: Map<Long, Byte>
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            if (modifiedBytes.isEmpty()) return@withContext Result.success(0)
+            if (!targetFile.exists() || !targetFile.canWrite()) {
+                return@withContext Result.failure(IllegalStateException("Không có quyền ghi vào tệp ${targetFile.name}"))
+            }
+            val length = targetFile.length()
+            val sortedEdits = modifiedBytes.entries.sortedBy { it.key }
+            for ((offset, _) in sortedEdits) {
+                if (offset < 0 || offset >= length) {
+                    return@withContext Result.failure(IllegalArgumentException("Offset $offset nằm ngoài kích thước tệp ($length bytes)"))
+                }
+            }
+            RandomAccessFile(targetFile, "rw").use { raf ->
+                for ((offset, byteVal) in sortedEdits) {
+                    raf.seek(offset)
+                    raf.write(byteVal.toInt() and 0xFF)
+                }
+            }
+            Result.success(sortedEdits.size)
         } catch (e: Exception) {
             Result.failure(e)
         }

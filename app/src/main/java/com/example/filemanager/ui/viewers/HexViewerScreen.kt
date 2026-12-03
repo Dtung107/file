@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import java.io.File
 
 /**
- * Full-screen wrapper providing the read-only Hex viewer component
+ * Full-screen wrapper hosting the interactive Hex Editor component
  */
 @Composable
 fun HexViewerScreen(
@@ -12,7 +12,7 @@ fun HexViewerScreen(
     onBack: () -> Unit,
     onOpenTextViewer: ((File) -> Unit)? = null
 ) {
-    ReadOnlyHexViewer(
+    HexEditorComponent(
         file = file,
         onClose = onBack,
         onOpenTextViewer = onOpenTextViewer

@@ -315,7 +315,8 @@ fun ArchiveViewerScreen(
     fun startExtraction(
         targetDir: File,
         mode: ExtractMode,
-        targetNode: ZipNode? = null
+        targetNode: ZipNode? = null,
+        flatCopyPaste: Boolean = false
     ) {
         showExtractOptionsDialog = false
         isExtracting = true
@@ -338,17 +339,45 @@ fun ArchiveViewerScreen(
                     }
                 }
                 ExtractMode.SELECTED -> {
-                    val paths = selectedNodes.flatMap { collectAllArchiveEntryPaths(it) }.distinct()
-                    ArchiveManager.extractEntries(activeArchiveFile, paths, targetDir, archivePassword) { p, name ->
-                        extractProgress = p
-                        currentExtractName = name
+                    if (flatCopyPaste) {
+                        val (paths, relMap) = collectCopyPasteEntryMap(selectedNodes)
+                        ArchiveManager.extractEntries(
+                            archiveFile = activeArchiveFile,
+                            entryPaths = paths,
+                            targetDir = targetDir,
+                            password = archivePassword,
+                            relativeOutputPaths = relMap
+                        ) { p, name ->
+                            extractProgress = p
+                            currentExtractName = name
+                        }
+                    } else {
+                        val paths = selectedNodes.flatMap { collectAllArchiveEntryPaths(it) }.distinct()
+                        ArchiveManager.extractEntries(activeArchiveFile, paths, targetDir, archivePassword) { p, name ->
+                            extractProgress = p
+                            currentExtractName = name
+                        }
                     }
                 }
                 ExtractMode.SINGLE -> {
-                    val paths = targetNode?.let { collectAllArchiveEntryPaths(it) } ?: emptyList()
-                    ArchiveManager.extractEntries(activeArchiveFile, paths, targetDir, archivePassword) { p, name ->
-                        extractProgress = p
-                        currentExtractName = name
+                    if (flatCopyPaste) {
+                        val (paths, relMap) = targetNode?.let { collectCopyPasteEntryMap(listOf(it)) } ?: (emptyList<String>() to emptyMap())
+                        ArchiveManager.extractEntries(
+                            archiveFile = activeArchiveFile,
+                            entryPaths = paths,
+                            targetDir = targetDir,
+                            password = archivePassword,
+                            relativeOutputPaths = relMap
+                        ) { p, name ->
+                            extractProgress = p
+                            currentExtractName = name
+                        }
+                    } else {
+                        val paths = targetNode?.let { collectAllArchiveEntryPaths(it) } ?: emptyList()
+                        ArchiveManager.extractEntries(activeArchiveFile, paths, targetDir, archivePassword) { p, name ->
+                            extractProgress = p
+                            currentExtractName = name
+                        }
                     }
                 }
             }
@@ -358,7 +387,7 @@ fun ArchiveViewerScreen(
                 snackbarHostState.showSnackbar("Đã trích xuất thành công $count tệp vào: ${targetDir.name}")
                 clearZipSelection()
             } else if (res.exceptionOrNull() is ArchivePasswordRequiredException) {
-                pendingPasswordAction = { startExtraction(targetDir, mode, targetNode) }
+                pendingPasswordAction = { startExtraction(targetDir, mode, targetNode, flatCopyPaste) }
                 showPasswordPrompt = true
             } else {
                 snackbarHostState.showSnackbar("Lỗi giải nén: ${res.exceptionOrNull()?.message}")
@@ -647,7 +676,7 @@ fun ArchiveViewerScreen(
                                             enabled = selectedNodes.isNotEmpty(),
                                             onClick = {
                                                 showSelectionMoreMenu = false
-                                                startExtraction(downloadsDir, ExtractMode.SELECTED)
+                                                startExtraction(downloadsDir, ExtractMode.SELECTED, flatCopyPaste = true)
                                             }
                                         )
                                         if (selectedNodes.size == 1) {
@@ -1058,9 +1087,10 @@ fun ArchiveViewerScreen(
                                     onOpenWithExternal = { openNodeWithExternalApp(node) },
                                     onExtractNow = {
                                         startExtraction(
-                                            downloadsDir,
-                                            if (node.isDirectory) ExtractMode.CURRENT_DIR else ExtractMode.SINGLE,
-                                            node
+                                            targetDir = downloadsDir,
+                                            mode = ExtractMode.SINGLE,
+                                            targetNode = node,
+                                            flatCopyPaste = true
                                         )
                                     },
                                     onExtractToFolder = {
@@ -1113,9 +1143,10 @@ fun ArchiveViewerScreen(
                                     onOpenWithExternal = { openNodeWithExternalApp(node) },
                                     onExtractNow = {
                                         startExtraction(
-                                            downloadsDir,
-                                            if (node.isDirectory) ExtractMode.CURRENT_DIR else ExtractMode.SINGLE,
-                                            node
+                                            targetDir = downloadsDir,
+                                            mode = ExtractMode.SINGLE,
+                                            targetNode = node,
+                                            flatCopyPaste = true
                                         )
                                     },
                                     onExtractToFolder = {
@@ -1395,7 +1426,7 @@ fun ArchiveViewerScreen(
                     TextButton(
                         onClick = {
                             val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                            startExtraction(downloads, if (node.isDirectory) ExtractMode.CURRENT_DIR else ExtractMode.SINGLE, node)
+                            startExtraction(downloads, ExtractMode.SINGLE, node, flatCopyPaste = true)
                             showDetailsDialog = null
                         }
                     ) {
@@ -2053,6 +2084,53 @@ private fun collectAllArchiveEntryPaths(node: ZipNode): List<String> {
         childPaths.addAll(collectAllArchiveEntryPaths(child))
     }
     return if (childPaths.isEmpty()) listOf(node.fullPath) else childPaths
+}
+
+private fun collectCopyPasteEntryMap(nodes: Collection<ZipNode>): Pair<List<String>, Map<String, String>> {
+    val orderedPaths = LinkedHashSet<String>()
+    val outputMap = HashMap<String, String>()
+
+    fun visit(node: ZipNode, basePrefix: String) {
+        if (!node.isDirectory) {
+            val raw = node.fullPath
+            val norm = raw.replace('\\', '/').trimStart('/')
+            val rel = if (basePrefix.isNotEmpty() && norm.startsWith(basePrefix)) {
+                norm.removePrefix(basePrefix).trimStart('/')
+            } else {
+                node.name
+            }
+            val cleanRel = rel.ifEmpty { node.name }
+            orderedPaths.add(raw)
+            outputMap[raw] = cleanRel
+            outputMap[norm] = cleanRel
+        } else if (node.children.isEmpty()) {
+            val raw = node.fullPath
+            val norm = raw.replace('\\', '/').trimStart('/')
+            val rel = if (basePrefix.isNotEmpty() && norm.startsWith(basePrefix)) {
+                norm.removePrefix(basePrefix).trim('/')
+            } else {
+                node.name
+            }
+            val cleanRel = rel.ifEmpty { node.name }
+            orderedPaths.add(raw)
+            outputMap[raw] = cleanRel
+            outputMap[norm] = cleanRel
+            outputMap[norm.trimEnd('/')] = cleanRel
+        } else {
+            node.children.values.forEach { child -> visit(child, basePrefix) }
+        }
+    }
+
+    nodes.forEach { topNode ->
+        val parentNorm = topNode.parent?.fullPath
+            ?.replace('\\', '/')
+            ?.trimStart('/')
+            ?.let { if (it.isEmpty() || it.endsWith("/")) it else "$it/" }
+            ?: ""
+        visit(topNode, parentNorm)
+    }
+
+    return orderedPaths.toList() to outputMap
 }
 
 private fun findZipNodeByPath(root: ZipNode, targetPath: String): ZipNode? {

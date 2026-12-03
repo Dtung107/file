@@ -372,6 +372,7 @@ object ArchiveManager {
         entryPaths: List<String>,
         targetDir: File,
         password: String? = null,
+        relativeOutputPaths: Map<String, String>? = null,
         onProgress: ((progress: Float, currentEntry: String) -> Unit)? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         try {
@@ -386,6 +387,15 @@ object ArchiveManager {
             val buffer = ByteArray(BUFFER_SIZE)
             val throttler = ProgressThrottler(onProgress)
             val total = entryPaths.size.coerceAtLeast(1)
+
+            fun resolveMappedRelPath(rawName: String): String {
+                if (relativeOutputPaths == null) return rawName
+                val normName = normalizeEntryPath(rawName)
+                return relativeOutputPaths[rawName]
+                    ?: relativeOutputPaths[normName]
+                    ?: relativeOutputPaths[normName.trimEnd('/')]
+                    ?: rawName
+            }
 
             when (val kind = detectArchiveKind(archiveFile)) {
                 DetectedKind.ZIP -> {
@@ -411,7 +421,7 @@ object ArchiveManager {
                                     if (pathSet.contains(rawName) || normalizedPathSet.contains(normName)) {
                                         matched++
                                         throttler.report(matched.toFloat() / total.toFloat(), rawName, force = matched == total)
-                                        val outFile = resolveSafeOutputFile(targetPath, rawName, entry.isDirectory)
+                                        val outFile = resolveSafeOutputFile(targetPath, resolveMappedRelPath(rawName), entry.isDirectory)
                                         if (outFile != null) {
                                             if (entry.isDirectory) {
                                                 ensureDirCached(outFile, createdDirs)
@@ -433,10 +443,13 @@ object ArchiveManager {
                     }
 
                     if (!streamedFast) {
+                        val headerByNormPath by lazy(LazyThreadSafetyMode.NONE) {
+                            headers.associateBy { normalizeEntryPath(it.fileName) }
+                        }
                         entryPaths.forEachIndexed { index, path ->
-                            val header = zip.getFileHeader(path) ?: return@forEachIndexed
+                            val header = zip.getFileHeader(path) ?: headerByNormPath[normalizeEntryPath(path)] ?: return@forEachIndexed
                             throttler.report((index + 1).toFloat() / total.toFloat(), header.fileName, force = index == entryPaths.lastIndex)
-                            val outFile = resolveSafeOutputFile(targetPath, header.fileName, header.isDirectory)
+                            val outFile = resolveSafeOutputFile(targetPath, resolveMappedRelPath(header.fileName), header.isDirectory)
                                 ?: return@forEachIndexed
                             if (header.isDirectory) {
                                 ensureDirCached(outFile, createdDirs)
@@ -459,7 +472,7 @@ object ArchiveManager {
                             if (pathSet.contains(entry.name) || normalizedPathSet.contains(normalizeEntryPath(entry.name))) {
                                 matched++
                                 throttler.report(matched.toFloat() / total.toFloat(), entry.name, force = matched == total)
-                                val outFile = resolveSafeOutputFile(targetPath, entry.name, entry.isDirectory)
+                                val outFile = resolveSafeOutputFile(targetPath, resolveMappedRelPath(entry.name), entry.isDirectory)
                                 if (outFile != null) {
                                     if (entry.isDirectory) {
                                         ensureDirCached(outFile, createdDirs)
@@ -483,7 +496,7 @@ object ArchiveManager {
                             if (pathSet.contains(entry.name) || normalizedPathSet.contains(normalizeEntryPath(entry.name))) {
                                 matched++
                                 throttler.report(matched.toFloat() / total.toFloat(), entry.name, force = matched == total)
-                                val outFile = resolveSafeOutputFile(targetPath, entry.name, entry.isDirectory)
+                                val outFile = resolveSafeOutputFile(targetPath, resolveMappedRelPath(entry.name), entry.isDirectory)
                                 if (outFile != null) {
                                     if (entry.isDirectory) {
                                         ensureDirCached(outFile, createdDirs)

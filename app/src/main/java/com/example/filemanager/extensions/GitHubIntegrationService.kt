@@ -468,6 +468,124 @@ class GitHubIntegrationService(
         return ServiceCallResult.Success(seedResp.body()?.commit?.sha)
     }
 
+    suspend fun fetchLatestWorkflowRun(
+        rawToken: String,
+        owner: String,
+        repoName: String
+    ): ServiceCallResult<WorkflowRunSummary?> {
+        val cleanToken = GitHubApkPushManager.sanitizeToken(rawToken)
+        val cleanRepo = GitHubApkPushManager.sanitizeRepoName(repoName)
+        if (owner.isBlank() || cleanRepo.isBlank()) {
+            return ServiceCallResult.HttpFailure(400, "Thiếu thông tin chủ sở hữu hoặc tên Repo GitHub.")
+        }
+        return withContext(Dispatchers.IO) {
+            safeApiCall(cleanToken) {
+                val auth = if (cleanToken.isNotBlank()) "Bearer $cleanToken" else ""
+                val runsResp = api.listWorkflowRuns(auth, owner.trim(), cleanRepo, perPage = 3)
+                if (runsResp.code() == 401) {
+                    return@safeApiCall ServiceCallResult.AuthExpired("Mã Token không hợp lệ hoặc đã hết hạn (401).")
+                }
+                if (!runsResp.isSuccessful) {
+                    return@safeApiCall ServiceCallResult.HttpFailure(
+                        runsResp.code(),
+                        "Không kiểm tra được bản dựng Actions (HTTP ${runsResp.code()}): ${parseGitHubError(runsResp)}"
+                    )
+                }
+                val latest = runsResp.body()?.workflowRuns?.firstOrNull()
+                ServiceCallResult.Success(
+                    latest?.let {
+                        WorkflowRunSummary(
+                            id = it.id,
+                            name = it.name ?: "Build Android APK",
+                            status = it.status ?: "unknown",
+                            conclusion = it.conclusion,
+                            htmlUrl = it.htmlUrl
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    suspend fun downloadRepositoryArchive(
+        owner: String,
+        repoName: String,
+        destinationFile: java.io.File,
+        branch: String = "",
+        rawToken: String = "",
+        baseUrl: String = GitHubApiServiceFactory.DEFAULT_BASE_URL,
+        httpClient: OkHttpClient = GitHubApiServiceFactory.defaultOkHttpClient()
+    ): ServiceCallResult<java.io.File> {
+        val cleanToken = GitHubApkPushManager.sanitizeToken(rawToken)
+        val cleanOwner = owner.trim()
+        val cleanRepo = GitHubApkPushManager.sanitizeRepoName(repoName)
+        if (cleanOwner.isBlank() || cleanRepo.isBlank()) {
+            return ServiceCallResult.HttpFailure(400, "Vui lòng nhập đúng tên tài khoản và tên Repo GitHub.")
+        }
+
+        return withContext(Dispatchers.IO) {
+            safeApiCall(cleanToken) {
+                val normalizedBase = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+                val refSegment = branch.trim().takeIf { it.isNotBlank() }?.let { "/$it" }.orEmpty()
+                val archiveUrl = "${normalizedBase}repos/$cleanOwner/$cleanRepo/zipball$refSegment"
+
+                val requestBuilder = okhttp3.Request.Builder()
+                    .url(archiveUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("User-Agent", "FileManagerPro-Android/1.0")
+                if (cleanToken.isNotBlank()) {
+                    requestBuilder.header("Authorization", "Bearer $cleanToken")
+                }
+
+                httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                    if (response.code == 401) {
+                        return@safeApiCall ServiceCallResult.AuthExpired(
+                            "Repo riêng tư hoặc Token không hợp lệ/hết hạn (401)."
+                        )
+                    }
+                    if (response.code == 404) {
+                        return@safeApiCall ServiceCallResult.HttpFailure(
+                            404,
+                            "Không tìm thấy Repo '$cleanOwner/$cleanRepo' (hoặc repo riêng tư cần nhập GitHub Token)."
+                        )
+                    }
+                    if (!response.isSuccessful) {
+                        return@safeApiCall ServiceCallResult.HttpFailure(
+                            response.code,
+                            "Không tải được mã nguồn từ GitHub (HTTP ${response.code})."
+                        )
+                    }
+
+                    val body = response.body ?: return@safeApiCall ServiceCallResult.HttpFailure(
+                        500,
+                        "Phản hồi tải mã nguồn từ GitHub bị trống."
+                    )
+
+                    destinationFile.parentFile?.mkdirs()
+                    val tempFile = java.io.File(destinationFile.parentFile, "${destinationFile.name}.part")
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(tempFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (!tempFile.exists() || tempFile.length() == 0L) {
+                        tempFile.delete()
+                        return@safeApiCall ServiceCallResult.HttpFailure(500, "Tệp tải về bị trống.")
+                    }
+                    if (destinationFile.exists()) {
+                        destinationFile.delete()
+                    }
+                    if (!tempFile.renameTo(destinationFile)) {
+                        tempFile.copyTo(destinationFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    ServiceCallResult.Success(destinationFile)
+                }
+            }
+        }
+    }
+
     private inline fun <T> safeApiCall(
         cleanToken: String,
         block: () -> ServiceCallResult<T>
@@ -504,3 +622,11 @@ class GitHubIntegrationService(
         const val DEFAULT_WORKFLOW_FILE = "android.yml"
     }
 }
+
+data class WorkflowRunSummary(
+    val id: Long,
+    val name: String,
+    val status: String,
+    val conclusion: String?,
+    val htmlUrl: String
+)

@@ -49,6 +49,7 @@ import com.example.filemanager.ui.components.PremiumSectionHeader
 import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
 import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
 import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
+import com.example.filemanager.ui.source.BackupSourceDownloadDialog
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.ui.theme.*
@@ -76,6 +77,7 @@ fun HomeScreen(
     val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
     var showGitHubDialog by remember { mutableStateOf(false) }
+    var showBackupSourceDialog by remember { mutableStateOf(false) }
 
     fun checkPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -369,6 +371,25 @@ fun HomeScreen(
                     }
                 }
 
+                val backupWindowSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumSectionHeader(
+                            title = "TIỆN ÍCH DỰ PHÒNG AI STUDIO PREVIEW",
+                            accentColor = CyanAccent
+                        )
+                        PremiumFeatureCard(
+                            title = "Cửa sổ dự phòng: Tải về mã nguồn cập nhật",
+                            subtitle = "Xuất .ZIP, đồng bộ từ GitHub về máy & đẩy 1-chạm tạo .APK",
+                            icon = Icons.Default.Backup,
+                            accentColor = GoldAccent,
+                            badgeText = "DỰ PHÒNG",
+                            modifier = Modifier.testTag("home_backup_source_card")
+                        ) {
+                            showBackupSourceDialog = true
+                        }
+                    }
+                }
+
                 if (isLandscape) {
                     Row(
                         modifier = Modifier
@@ -399,6 +420,7 @@ fun HomeScreen(
                         ) {
                             sourcePackageTabSection()
                             storageTabsSection()
+                            backupWindowSection()
                             Spacer(modifier = Modifier.height(64.dp))
                         }
                     }
@@ -421,8 +443,10 @@ fun HomeScreen(
                         item { sourcePackageTabSection() }
                         // 4. Bộ nhớ trong & Thẻ nhớ SD
                         item { storageTabsSection() }
+                        // 5. Cửa sổ dự phòng tải về & đồng bộ mã nguồn (AI Studio Preview <-> Điện thoại)
+                        item { backupWindowSection() }
                         // Khoảng trống bên dưới để tích hợp thêm tiện ích mở rộng
-                        item { Spacer(modifier = Modifier.height(140.dp)) }
+                        item { Spacer(modifier = Modifier.height(72.dp)) }
                     }
                 }
             }
@@ -434,6 +458,13 @@ fun HomeScreen(
             pushManager = viewModel.gitHubPushManager,
             defaultDirectory = currentDirectory,
             onDismiss = { showGitHubDialog = false }
+        )
+    }
+
+    if (showBackupSourceDialog) {
+        BackupSourceDownloadDialog(
+            pushManager = viewModel.gitHubPushManager,
+            onDismiss = { showBackupSourceDialog = false }
         )
     }
 }

@@ -46,15 +46,19 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.SecureRandom
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+
 /**
- * Full-featured ZArchiver-style "Tạo tệp lưu trữ" dialog with:
- * - Archive name & "..." destination folder picker button
- * - Archive format (7z, zip, tar, tar.bz2, tar.gz, tar.xz, tar.lz4, tar.zstd)
- * - Compression level (Không nén, Nhanh nhất, Nhanh, Bình thường, Tối đa, Siêu nén)
- * - Encryption (Không mã hóa, Dữ liệu ZipCrypto, AES-256)
- * - Password with visibility toggle & "..." generator
- * - Split archive volumes (Không, 10MB..4GB)
- * - Delete sources after compression & Create separate archives checkboxes
+ * Compact, ZArchiver-style "Tạo tệp lưu trữ" dialog designed for crisp mobile ergonomics:
+ * - Slim header with item count badge & 3-dot overflow menu
+ * - Compact archive name input + "..." folder picker + clickable destination path chip
+ * - 2x2 compact selector grid: (Định dạng | Mức độ nén) and (Mã hóa | Chia tệp)
+ * - Compact inline password box with visibility eye & "..." generator
+ * - Tidy stacked checkboxes + pinned compact footer ("HUỶ" / "OK")
  */
 @Composable
 fun CreateArchiveDialog(
@@ -79,7 +83,6 @@ fun CreateArchiveDialog(
     var deleteSource by remember { mutableStateOf(false) }
     var createSeparate by remember { mutableStateOf(false) }
 
-    // Dropdown visibility states
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showFormatMenu by remember { mutableStateOf(false) }
     var showLevelMenu by remember { mutableStateOf(false) }
@@ -90,518 +93,556 @@ fun CreateArchiveDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = Color(0xFF1F2227),
-            tonalElevation = 8.dp,
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 480.dp)
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CharcoalSurface,
+                border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                tonalElevation = 8.dp,
                 modifier = Modifier
-                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 10.dp)
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
+                    .widthIn(max = 390.dp)
+                    .heightIn(max = 520.dp)
             ) {
-                // Header row with title and 3-dot overflow menu
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Tạo tệp lưu trữ",
-                        color = TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    Box {
-                        IconButton(
-                            onClick = { showOverflowMenu = true },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Tùy chọn", tint = TextPrimary)
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                            modifier = Modifier.background(CharcoalSurfaceVariant)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Chọn thư mục đích khác...", color = CyanAccent) },
-                                leadingIcon = { Icon(Icons.Default.FolderOpen, null, tint = CyanAccent) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showFolderPicker = true
-                                }
-                            )
-                            if (onSwitchToExtractOtherFolder != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Đến thư mục khác để giải nén...", color = ColorWarningAmber) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, tint = ColorWarningAmber) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onDismiss()
-                                        onSwitchToExtractOtherFolder()
-                                    }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Khôi phục cài đặt mặc định", color = TextPrimary) },
-                                leadingIcon = { Icon(Icons.Default.Refresh, null, tint = TextSecondary) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    selectedFormat = ArchiveFormat.ZIP
-                                    archiveName = ArchiveFormat.replaceExtension(initialArchiveName.ifBlank { "archive" }, ArchiveFormat.ZIP)
-                                    destinationDir = initialDestinationDir
-                                    compressionLevel = ArchiveCompressionLevel.FAST
-                                    encryptionMethod = ArchiveEncryptionMethod.ZIP_CRYPTO
-                                    password = ""
-                                    splitOption = ArchiveSplitOption.NONE
-                                    deleteSource = false
-                                    createSeparate = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Archive Name + "..." Destination Folder Picker Button
-                Text(
-                    text = "Tệp lưu trữ:",
-                    color = TextMuted,
-                    fontSize = 12.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = archiveName,
-                        onValueChange = { archiveName = it },
-                        singleLine = true,
-                        enabled = !createSeparate,
-                        placeholder = { Text("archive.zip", color = TextMuted) },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            disabledTextColor = TextMuted,
-                            focusedIndicatorColor = ElectricBlue,
-                            unfocusedIndicatorColor = TextMuted
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = Color(0xFF545861),
-                        modifier = Modifier
-                            .size(width = 46.dp, height = 34.dp)
-                            .clickable { showFolderPicker = true }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("...", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                    }
-                }
-
-                // Destination directory pill (clickable to pick another folder)
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = CharcoalSurface,
-                    border = androidx.compose.foundation.BorderStroke(0.8.dp, CharcoalSurfaceHighlight),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showFolderPicker = true }
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 1. Compact Header
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianDeep.copy(alpha = 0.72f))
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.Folder,
-                            contentDescription = null,
-                            tint = Color(0xFFFFA000),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Lưu tại: ${destinationDir.absolutePath}",
-                            color = CyanAccent,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "Đổi thư mục",
-                            tint = TextMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Row: Định dạng lưu trữ & Mức độ nén
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Format selector
-                    Box(modifier = Modifier.weight(1f)) {
-                        Column {
-                            Text("Định dạng lưu trữ:", color = TextMuted, fontSize = 12.sp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showFormatMenu = true }
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = selectedFormat.displayName,
-                                    color = TextPrimary,
-                                    fontSize = 15.sp
-                                )
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TextSecondary)
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showFormatMenu,
-                            onDismissRequest = { showFormatMenu = false },
-                            modifier = Modifier.background(Color(0xFF1A1D22))
                         ) {
-                            ArchiveFormat.entries.forEach { fmt ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = fmt.displayName,
-                                            color = if (fmt == selectedFormat) CyanAccent else TextPrimary,
-                                            fontWeight = if (fmt == selectedFormat) FontWeight.Bold else FontWeight.Normal,
-                                            fontSize = 15.sp
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedFormat = fmt
-                                        archiveName = ArchiveFormat.replaceExtension(archiveName, fmt)
-                                        if (!fmt.supportsEncryption) {
-                                            encryptionMethod = ArchiveEncryptionMethod.NONE
-                                        } else if (encryptionMethod == ArchiveEncryptionMethod.NONE) {
-                                            encryptionMethod = ArchiveEncryptionMethod.ZIP_CRYPTO
-                                        }
-                                        showFormatMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Compression level selector
-                    Box(modifier = Modifier.weight(1f)) {
-                        Column {
-                            Text("Mức độ nén:", color = TextMuted, fontSize = 12.sp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showLevelMenu = true }
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = compressionLevel.displayName,
-                                    color = TextPrimary,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TextSecondary)
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showLevelMenu,
-                            onDismissRequest = { showLevelMenu = false },
-                            modifier = Modifier.background(Color(0xFF1A1D22))
-                        ) {
-                            ArchiveCompressionLevel.entries.forEach { lvl ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = lvl.displayName,
-                                            color = if (lvl == compressionLevel) CyanAccent else TextPrimary,
-                                            fontWeight = if (lvl == compressionLevel) FontWeight.Bold else FontWeight.Normal,
-                                            fontSize = 15.sp
-                                        )
-                                    },
-                                    onClick = {
-                                        compressionLevel = lvl
-                                        showLevelMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Encryption Selector
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        Text(
-                            text = if (selectedFormat.supportsEncryption) "Mã hóa:" else "Mã hóa (chỉ áp dụng cho ZIP):",
-                            color = TextMuted,
-                            fontSize = 12.sp
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = selectedFormat.supportsEncryption) { showEncryptionMenu = true }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderZip,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (selectedFormat.supportsEncryption) encryptionMethod.displayName else "Không hỗ trợ cho ${selectedFormat.displayName}",
-                                color = if (selectedFormat.supportsEncryption) TextPrimary else TextMuted,
-                                fontSize = 15.sp
-                            )
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TextSecondary)
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = showEncryptionMenu,
-                        onDismissRequest = { showEncryptionMenu = false },
-                        modifier = Modifier.background(Color(0xFF1A1D22))
-                    ) {
-                        ArchiveEncryptionMethod.entries.forEach { enc ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = enc.displayName,
-                                        color = if (enc == encryptionMethod) CyanAccent else TextPrimary,
-                                        fontWeight = if (enc == encryptionMethod) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    encryptionMethod = enc
-                                    showEncryptionMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Password field + Eye toggle + "..." options
-                Text("Mật khẩu:", color = TextMuted, fontSize = 12.sp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        singleLine = true,
-                        enabled = selectedFormat.supportsEncryption && encryptionMethod != ArchiveEncryptionMethod.NONE,
-                        placeholder = { Text("Nhập mật khẩu", color = TextMuted) },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = "Hiện/Ẩn mật khẩu",
-                                    tint = CyanAccent
-                                )
-                            }
-                        },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            disabledTextColor = TextMuted,
-                            focusedIndicatorColor = ElectricBlue,
-                            unfocusedIndicatorColor = TextMuted
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFF545861),
-                            modifier = Modifier
-                                .size(width = 46.dp, height = 34.dp)
-                                .clickable { showPasswordMenu = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("...", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showPasswordMenu,
-                            onDismissRequest = { showPasswordMenu = false },
-                            modifier = Modifier.background(CharcoalSurfaceVariant)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Tạo mật khẩu ngẫu nhiên", color = CyanAccent) },
-                                leadingIcon = { Icon(Icons.Default.Key, null, tint = CyanAccent) },
-                                onClick = {
-                                    password = generateRandomPassword(12)
-                                    passwordVisible = true
-                                    if (selectedFormat.supportsEncryption && encryptionMethod == ArchiveEncryptionMethod.NONE) {
-                                        encryptionMethod = ArchiveEncryptionMethod.AES_256
-                                    }
-                                    showPasswordMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Xóa mật khẩu", color = TextPrimary) },
-                                leadingIcon = { Icon(Icons.Default.Clear, null, tint = ColorErrorRed) },
-                                onClick = {
-                                    password = ""
-                                    showPasswordMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Split into volumes dropdown
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        Text("Chia thành các tệp:", color = TextMuted, fontSize = 12.sp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showSplitMenu = true }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = splitOption.displayName,
+                                text = "Tạo tệp lưu trữ",
                                 color = TextPrimary,
-                                fontSize = 15.sp
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TextSecondary)
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = showSplitMenu,
-                        onDismissRequest = { showSplitMenu = false },
-                        modifier = Modifier.background(Color(0xFF1A1D22))
-                    ) {
-                        ArchiveSplitOption.entries.forEach { sp ->
-                            DropdownMenuItem(
-                                text = {
+                            if (selectedItemCount > 0) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = ElectricBlue.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
                                     Text(
-                                        text = sp.displayName,
-                                        color = if (sp == splitOption) CyanAccent else TextPrimary,
-                                        fontWeight = if (sp == splitOption) FontWeight.Bold else FontWeight.Normal
+                                        text = "$selectedItemCount mục",
+                                        color = CyanAccent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
-                                },
-                                onClick = {
-                                    splitOption = sp
-                                    showSplitMenu = false
                                 }
-                            )
+                            }
                         }
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Checkbox: Xóa các tệp tin nguồn sau khi nén
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { deleteSource = !deleteSource }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = deleteSource,
-                        onCheckedChange = { deleteSource = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = ElectricBlue,
-                            uncheckedColor = TextSecondary
-                        )
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Xóa các tệp tin nguồn sau khi nén", color = TextPrimary, fontSize = 14.sp)
-                }
-
-                // Checkbox: Tạo kho lưu trữ riêng biệt
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { createSeparate = !createSeparate }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = createSeparate,
-                        onCheckedChange = { createSeparate = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = ElectricBlue,
-                            uncheckedColor = TextSecondary
-                        )
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (selectedItemCount > 1) "Tạo kho lưu trữ riêng biệt ($selectedItemCount tệp)" else "Tạo kho lưu trữ riêng biệt",
-                        color = TextPrimary,
-                        fontSize = 14.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Footer buttons: HUỶ | OK
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("HUỶ", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    TextButton(
-                        onClick = {
-                            onConfirmCompress(
-                                ArchiveCompressionConfig(
-                                    archiveFileName = archiveName.trim().ifEmpty { "archive.${selectedFormat.extension}" },
-                                    destinationDir = destinationDir,
-                                    format = selectedFormat,
-                                    compressionLevel = compressionLevel,
-                                    encryptionMethod = encryptionMethod,
-                                    password = password,
-                                    splitOption = splitOption,
-                                    deleteSourceAfterCompression = deleteSource,
-                                    createSeparateArchives = createSeparate
+                        Box {
+                            IconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = "Tùy chọn",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                                modifier = Modifier.background(CharcoalSurfaceVariant)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Chọn thư mục đích khác...", color = CyanAccent) },
+                                    leadingIcon = { Icon(Icons.Default.FolderOpen, null, tint = CyanAccent) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showFolderPicker = true
+                                    }
+                                )
+                                if (onSwitchToExtractOtherFolder != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Đến thư mục khác để giải nén...", color = ColorWarningAmber) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, tint = ColorWarningAmber) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onDismiss()
+                                            onSwitchToExtractOtherFolder()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Khôi phục cài đặt mặc định", color = TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.Refresh, null, tint = TextSecondary) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        selectedFormat = ArchiveFormat.ZIP
+                                        archiveName = ArchiveFormat.replaceExtension(initialArchiveName.ifBlank { "archive" }, ArchiveFormat.ZIP)
+                                        destinationDir = initialDestinationDir
+                                        compressionLevel = ArchiveCompressionLevel.FAST
+                                        encryptionMethod = ArchiveEncryptionMethod.ZIP_CRYPTO
+                                        password = ""
+                                        splitOption = ArchiveSplitOption.NONE
+                                        deleteSource = false
+                                        createSeparate = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = CharcoalSurfaceHighlight, thickness = 0.8.dp)
+
+                    // 2. Scrollable compact form body
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Archive Name + Destination Picker
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Tệp lưu trữ",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = CharcoalBackground,
+                                    border = BorderStroke(1.dp, if (!createSeparate) ElectricBlue.copy(alpha = 0.55f) else CharcoalSurfaceHighlight),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (archiveName.isEmpty()) {
+                                            Text("archive.zip", color = TextMuted, fontSize = 13.sp)
+                                        }
+                                        BasicTextField(
+                                            value = archiveName,
+                                            onValueChange = { archiveName = it },
+                                            singleLine = true,
+                                            enabled = !createSeparate,
+                                            textStyle = TextStyle(
+                                                color = if (createSeparate) TextMuted else TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            cursorBrush = SolidColor(CyanAccent),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("create_archive_name_input")
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = CharcoalSurfaceVariant,
+                                    border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                                    modifier = Modifier
+                                        .size(width = 40.dp, height = 38.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showFolderPicker = true }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("...", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = CharcoalBackground.copy(alpha = 0.7f),
+                                border = BorderStroke(0.8.dp, CharcoalSurfaceHighlight),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { showFolderPicker = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Folder,
+                                        contentDescription = null,
+                                        tint = GoldAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Lưu tại: ${destinationDir.absolutePath}",
+                                        color = CyanAccent,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Đổi thư mục",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact 2x2 Grid: Row 1 (Format + Compression Level)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                CompactArchiveSelectorTile(
+                                    label = "Định dạng",
+                                    value = selectedFormat.displayName,
+                                    onClick = { showFormatMenu = true }
+                                )
+                                DropdownMenu(
+                                    expanded = showFormatMenu,
+                                    onDismissRequest = { showFormatMenu = false },
+                                    modifier = Modifier.background(CharcoalSurfaceVariant)
+                                ) {
+                                    ArchiveFormat.entries.forEach { fmt ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = fmt.displayName,
+                                                    color = if (fmt == selectedFormat) CyanAccent else TextPrimary,
+                                                    fontWeight = if (fmt == selectedFormat) FontWeight.Bold else FontWeight.Normal,
+                                                    fontSize = 13.5.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedFormat = fmt
+                                                archiveName = ArchiveFormat.replaceExtension(archiveName, fmt)
+                                                if (!fmt.supportsEncryption) {
+                                                    encryptionMethod = ArchiveEncryptionMethod.NONE
+                                                } else if (encryptionMethod == ArchiveEncryptionMethod.NONE) {
+                                                    encryptionMethod = ArchiveEncryptionMethod.ZIP_CRYPTO
+                                                }
+                                                showFormatMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                CompactArchiveSelectorTile(
+                                    label = "Mức độ nén",
+                                    value = compressionLevel.displayName,
+                                    onClick = { showLevelMenu = true }
+                                )
+                                DropdownMenu(
+                                    expanded = showLevelMenu,
+                                    onDismissRequest = { showLevelMenu = false },
+                                    modifier = Modifier.background(CharcoalSurfaceVariant)
+                                ) {
+                                    ArchiveCompressionLevel.entries.forEach { lvl ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = lvl.displayName,
+                                                    color = if (lvl == compressionLevel) CyanAccent else TextPrimary,
+                                                    fontWeight = if (lvl == compressionLevel) FontWeight.Bold else FontWeight.Normal,
+                                                    fontSize = 13.5.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                compressionLevel = lvl
+                                                showLevelMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact 2x2 Grid: Row 2 (Encryption + Split Volume)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                CompactArchiveSelectorTile(
+                                    label = if (selectedFormat.supportsEncryption) "Mã hóa" else "Mã hóa (chỉ ZIP)",
+                                    value = if (selectedFormat.supportsEncryption) encryptionMethod.displayName else "Không hỗ trợ",
+                                    enabled = selectedFormat.supportsEncryption,
+                                    onClick = { showEncryptionMenu = true }
+                                )
+                                DropdownMenu(
+                                    expanded = showEncryptionMenu,
+                                    onDismissRequest = { showEncryptionMenu = false },
+                                    modifier = Modifier.background(CharcoalSurfaceVariant)
+                                ) {
+                                    ArchiveEncryptionMethod.entries.forEach { enc ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = enc.displayName,
+                                                    color = if (enc == encryptionMethod) CyanAccent else TextPrimary,
+                                                    fontWeight = if (enc == encryptionMethod) FontWeight.Bold else FontWeight.Normal,
+                                                    fontSize = 13.5.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                encryptionMethod = enc
+                                                showEncryptionMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                CompactArchiveSelectorTile(
+                                    label = "Chia tệp",
+                                    value = splitOption.displayName,
+                                    onClick = { showSplitMenu = true }
+                                )
+                                DropdownMenu(
+                                    expanded = showSplitMenu,
+                                    onDismissRequest = { showSplitMenu = false },
+                                    modifier = Modifier.background(CharcoalSurfaceVariant)
+                                ) {
+                                    ArchiveSplitOption.entries.forEach { sp ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = sp.displayName,
+                                                    color = if (sp == splitOption) CyanAccent else TextPrimary,
+                                                    fontWeight = if (sp == splitOption) FontWeight.Bold else FontWeight.Normal,
+                                                    fontSize = 13.5.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                splitOption = sp
+                                                showSplitMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact Password Row
+                        val passwordEnabled = selectedFormat.supportsEncryption && encryptionMethod != ArchiveEncryptionMethod.NONE
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Mật khẩu", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = CharcoalBackground,
+                                    border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(start = 10.dp, end = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (password.isEmpty()) {
+                                                Text(
+                                                    text = if (passwordEnabled) "Nhập mật khẩu (tùy chọn)" else "Không áp dụng",
+                                                    color = TextMuted,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = password,
+                                                onValueChange = { password = it },
+                                                singleLine = true,
+                                                enabled = passwordEnabled,
+                                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                                textStyle = TextStyle(
+                                                    color = if (passwordEnabled) TextPrimary else TextMuted,
+                                                    fontSize = 13.sp
+                                                ),
+                                                cursorBrush = SolidColor(CyanAccent),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { passwordVisible = !passwordVisible },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = "Hiện/Ẩn mật khẩu",
+                                                tint = CyanAccent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = CharcoalSurfaceVariant,
+                                        border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                                        modifier = Modifier
+                                            .size(width = 40.dp, height = 38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showPasswordMenu = true }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("...", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showPasswordMenu,
+                                        onDismissRequest = { showPasswordMenu = false },
+                                        modifier = Modifier.background(CharcoalSurfaceVariant)
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Tạo mật khẩu ngẫu nhiên", color = CyanAccent) },
+                                            leadingIcon = { Icon(Icons.Default.Key, null, tint = CyanAccent) },
+                                            onClick = {
+                                                password = generateRandomPassword(12)
+                                                passwordVisible = true
+                                                if (selectedFormat.supportsEncryption && encryptionMethod == ArchiveEncryptionMethod.NONE) {
+                                                    encryptionMethod = ArchiveEncryptionMethod.AES_256
+                                                }
+                                                showPasswordMenu = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Xóa mật khẩu", color = TextPrimary) },
+                                            leadingIcon = { Icon(Icons.Default.Clear, null, tint = ColorErrorRed) },
+                                            onClick = {
+                                                password = ""
+                                                showPasswordMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact Checkboxes
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            CompactArchiveCheckboxRow(
+                                checked = deleteSource,
+                                label = "Xóa các tệp nguồn sau khi nén",
+                                onCheckedChange = { deleteSource = it }
+                            )
+                            CompactArchiveCheckboxRow(
+                                checked = createSeparate,
+                                label = if (selectedItemCount > 1) {
+                                    "Tạo kho lưu trữ riêng biệt ($selectedItemCount tệp)"
+                                } else {
+                                    "Tạo kho lưu trữ riêng biệt"
+                                },
+                                onCheckedChange = { createSeparate = it }
                             )
                         }
+                    }
+
+                    HorizontalDivider(color = CharcoalSurfaceHighlight, thickness = 0.8.dp)
+
+                    // 3. Pinned Compact Footer
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianDeep.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("OK", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        TextButton(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("create_archive_cancel_button")
+                        ) {
+                            Text("HUỶ", color = TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = {
+                                onConfirmCompress(
+                                    ArchiveCompressionConfig(
+                                        archiveFileName = archiveName.trim().ifEmpty { "archive.${selectedFormat.extension}" },
+                                        destinationDir = destinationDir,
+                                        format = selectedFormat,
+                                        compressionLevel = compressionLevel,
+                                        encryptionMethod = encryptionMethod,
+                                        password = password,
+                                        splitOption = splitOption,
+                                        deleteSourceAfterCompression = deleteSource,
+                                        createSeparateArchives = createSeparate
+                                    )
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElectricBlue,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("create_archive_confirm_button")
+                        ) {
+                            Text("OK", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -617,6 +658,92 @@ fun CreateArchiveDialog(
                 destinationDir = chosen
                 showFolderPicker = false
             }
+        )
+    }
+}
+
+@Composable
+private fun CompactArchiveSelectorTile(
+    label: String,
+    value: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = label,
+            color = TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = CharcoalBackground,
+            border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = value,
+                    color = if (enabled) TextPrimary else TextMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactArchiveCheckboxRow(
+    checked: Boolean,
+    label: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 3.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+            colors = CheckboxDefaults.colors(
+                checkedColor = ElectricBlue,
+                uncheckedColor = TextSecondary
+            ),
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            color = TextPrimary,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

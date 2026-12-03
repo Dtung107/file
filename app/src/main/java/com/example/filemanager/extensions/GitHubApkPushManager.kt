@@ -81,7 +81,7 @@ data class GitHubExtensionState(
         }
 
     companion object {
-        const val DEFAULT_REPO_NAME = "file"
+        const val DEFAULT_REPO_NAME = "filemanagerpro-android"
     }
 }
 

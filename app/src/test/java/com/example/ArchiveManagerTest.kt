@@ -292,6 +292,78 @@ class ArchiveManagerTest {
     }
 
     @Test
+    fun extractEntriesWithRelativeOutputPathsActsLikeCopyPaste() = runBlocking {
+        val srcRoot = tempFolder.newFolder("copypaste_src")
+        val docDir = File(srcRoot, "kho/doc").apply { mkdirs() }
+        val nestedReplays = File(docDir, "replays").apply { mkdirs() }
+        for (i in 1..6) {
+            File(docDir, "character.$i.dat").writeText("char-$i")
+        }
+        File(nestedReplays, "match1.dat").writeText("match-1")
+        File(nestedReplays, "sub/match2.dat").apply {
+            parentFile?.mkdirs()
+            writeText("match-2")
+        }
+
+        val outDir = tempFolder.newFolder("copypaste_out")
+        val zipFile = ArchiveManager.createArchive(
+            listOf(File(srcRoot, "kho")),
+            ArchiveCompressionConfig(
+                archiveFileName = "nested.zip",
+                destinationDir = outDir,
+                format = ArchiveFormat.ZIP,
+                compressionLevel = ArchiveCompressionLevel.FAST
+            )
+        ).getOrThrow().single()
+
+        // Case A (> 4 entries -> fast ZipInputStream path): copy-paste 6 files from kho/doc/ directly into flatDest
+        val flatDest = tempFolder.newFolder("copypaste_flat_dest")
+        val selectedFilePaths = (1..6).map { "kho/doc/character.$it.dat" }
+        val fileRelMap = (1..6).associate { "kho/doc/character.$it.dat" to "character.$it.dat" }
+        val flatRes = ArchiveManager.extractEntries(
+            archiveFile = zipFile,
+            entryPaths = selectedFilePaths,
+            targetDir = flatDest,
+            relativeOutputPaths = fileRelMap
+        )
+        assertTrue(flatRes.isSuccess)
+        assertEquals(6, flatRes.getOrThrow())
+        for (i in 1..6) {
+            assertEquals("char-$i", File(flatDest, "character.$i.dat").readText())
+        }
+        assertFalse(File(flatDest, "kho").exists())
+        assertFalse(File(flatDest, "doc").exists())
+
+        // Case B (<= 4 entries -> Zip4j fallback path): copy-paste selected folder 'replays' + single file without 'kho/doc/'
+        val mixedDest = tempFolder.newFolder("copypaste_mixed_dest")
+        val mixedPaths = listOf(
+            "kho/doc/character.1.dat",
+            "kho/doc/replays/",
+            "kho/doc/replays/match1.dat",
+            "kho/doc/replays/sub/match2.dat"
+        )
+        val mixedRelMap = mapOf(
+            "kho/doc/character.1.dat" to "character.1.dat",
+            "kho/doc/replays/" to "replays",
+            "kho/doc/replays/match1.dat" to "replays/match1.dat",
+            "kho/doc/replays/sub/match2.dat" to "replays/sub/match2.dat"
+        )
+        val mixedRes = ArchiveManager.extractEntries(
+            archiveFile = zipFile,
+            entryPaths = mixedPaths,
+            targetDir = mixedDest,
+            relativeOutputPaths = mixedRelMap
+        )
+        assertTrue(mixedRes.isSuccess)
+        assertEquals(3, mixedRes.getOrThrow())
+        assertEquals("char-1", File(mixedDest, "character.1.dat").readText())
+        assertEquals("match-1", File(mixedDest, "replays/match1.dat").readText())
+        assertEquals("match-2", File(mixedDest, "replays/sub/match2.dat").readText())
+        assertFalse(File(mixedDest, "kho").exists())
+        assertFalse(File(mixedDest, "doc").exists())
+    }
+
+    @Test
     fun fastExtensionDetectionMatchesExpectedFileTypes() {
         assertEquals(com.example.filemanager.model.FileType.FOLDER, FileUtils.detectFileTypeFast("anything", isDirectory = true))
         assertEquals(com.example.filemanager.model.FileType.GAME_DATA, FileUtils.detectFileTypeFast("character.2.dat", isDirectory = false))
