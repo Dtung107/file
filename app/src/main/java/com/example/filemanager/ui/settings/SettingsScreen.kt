@@ -28,6 +28,7 @@ import com.example.filemanager.ui.components.PremiumSectionHeader
 import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
 import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
 import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
+import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.ui.theme.*
@@ -47,6 +48,12 @@ fun SettingsScreen(
     val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
     val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
     var showGitHubDialog by remember { mutableStateOf(false) }
+
+    val storagePermissionState = rememberStoragePermissionState(
+        onPermissionChanged = { viewModel.refreshStoragePermission() },
+        onPermissionGranted = { viewModel.refreshStoragePermission() }
+    )
+    val hasAllFilesPermission = storagePermissionState.hasPermission
 
     val safLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -240,10 +247,10 @@ fun SettingsScreen(
                     }
                 }
 
-                // Storage Access Framework
+                // Storage Permissions (All Files Access + SAF)
                 item {
                     PremiumSectionHeader(
-                        title = "QUYỀN LƯU TRỮ (STORAGE ACCESS FRAMEWORK)",
+                        title = "QUYỀN LƯU TRỮ (ALL FILES & SAF)",
                         accentColor = ElectricBlue
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -255,18 +262,95 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (hasAllFilesPermission) Icons.Default.VerifiedUser else Icons.Default.Security,
+                                        contentDescription = null,
+                                        tint = if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Quyền quản lý tất cả tệp",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = (if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent).copy(alpha = 0.16f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        (if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent).copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (hasAllFilesPermission) "ĐÃ CẤP" else "CHƯA CẤP",
+                                        color = if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Ứng dụng tuân thủ nghiêm ngặt chính sách bảo mật của Android bằng Storage Access Framework (SAF). Không yêu cầu quyền Root, bảo vệ tuyệt đối dữ liệu người dùng.",
+                                text = "Cho phép ứng dụng đọc, ghi, giải nén và quản lý trực tiếp các thư mục trên bộ nhớ thiết bị (MANAGE_EXTERNAL_STORAGE).",
                                 color = TextSecondary,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { storagePermissionState.requestPermission() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (hasAllFilesPermission) CharcoalSurfaceHighlight else GoldAccent
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_manage_storage_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = if (hasAllFilesPermission) TextPrimary else Color.Black,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (hasAllFilesPermission) "Quản lý quyền All Files trong Cài đặt" else "Cấp quyền truy cập tất cả tệp",
+                                    color = if (hasAllFilesPermission) TextPrimary else Color.Black,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            HorizontalDivider(color = CharcoalDivider, modifier = Modifier.padding(vertical = 12.dp))
+
+                            Text(
+                                text = "Ngoài ra có thể cấp quyền cho từng thư mục ngoài hoặc USB OTG bằng Storage Access Framework (SAF).",
+                                color = TextSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             Button(
                                 onClick = { safLauncher.launch(null) },
                                 colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.FolderSpecial, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))

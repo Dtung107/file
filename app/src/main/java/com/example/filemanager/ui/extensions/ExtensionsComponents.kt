@@ -1,17 +1,12 @@
 package com.example.filemanager.ui.extensions
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,6 +48,7 @@ import com.example.filemanager.extensions.GoogleAuthManager
 import com.example.filemanager.extensions.GoogleAuthUiState
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.ui.archive.FolderPickerDialog
+import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
 import java.io.File
@@ -723,25 +719,8 @@ fun GitHubEnvSettingsDialog(
     var isPrivateRepo by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
 
-    fun checkStoragePermission(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-    }
-
-    var hasStoragePermission by remember { mutableStateOf(checkStoragePermission()) }
-
-    val manageStorageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        hasStoragePermission = checkStoragePermission()
-    }
-
-    val legacyStoragePermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        hasStoragePermission = checkStoragePermission()
-    }
+    val storagePermissionState = rememberStoragePermissionState()
+    val hasStoragePermission = storagePermissionState.hasPermission
 
     val onApplyChosenSource: (File) -> Unit = { chosen ->
         selectedSource = chosen
@@ -1240,25 +1219,7 @@ fun GitHubEnvSettingsDialog(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 TextButton(
-                                                    onClick = {
-                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                                            try {
-                                                                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                                                                    data = Uri.parse("package:${context.packageName}")
-                                                                }
-                                                                manageStorageLauncher.launch(intent)
-                                                            } catch (_: Exception) {
-                                                                manageStorageLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                                                            }
-                                                        } else {
-                                                            legacyStoragePermLauncher.launch(
-                                                                arrayOf(
-                                                                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                                                                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                                                )
-                                                            )
-                                                        }
-                                                    },
+                                                    onClick = { storagePermissionState.requestPermission() },
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                                 ) {
                                                     Text("Cấp quyền", color = ColorWarningAmber, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)

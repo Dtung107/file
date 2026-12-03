@@ -17,6 +17,7 @@ import com.example.filemanager.utils.CrossWindowTransferEvent
 import com.example.filemanager.utils.FileOperations
 import com.example.filemanager.utils.FileUtils
 import com.example.filemanager.utils.SafManager
+import com.example.filemanager.utils.StoragePermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,6 +168,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _hasStoragePermission = MutableStateFlow(StoragePermissionHelper.hasAllFilesAccess(application))
+    val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
 
     init {
         if (_currentScreen.value is ScreenDestination.Files) {
@@ -359,6 +363,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _storageVolumes.value = volumes
         }
+    }
+
+    fun refreshStoragePermission(): Boolean {
+        val granted = StoragePermissionHelper.hasAllFilesAccess(getApplication())
+        val wasGranted = _hasStoragePermission.value
+        _hasStoragePermission.value = granted
+        if (granted && (!wasGranted || _fileItems.value.isEmpty())) {
+            refreshStorageVolumes()
+            loadDirectory(_currentDirectory.value)
+            if (_isDualPaneMode.value) {
+                loadSecondaryDirectory(_secondaryDirectory.value)
+            }
+        }
+        return granted
     }
 
     fun openStorageRoot(directory: File) {

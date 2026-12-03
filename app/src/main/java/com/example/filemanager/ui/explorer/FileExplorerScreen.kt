@@ -88,6 +88,7 @@ import com.example.filemanager.utils.FileThumbnailLoader
 import com.example.filemanager.utils.FileUtils
 import com.example.filemanager.utils.HashUtils
 import com.example.filemanager.utils.NetworkSharingManager
+import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.DualPaneSplit
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.filemanager.viewmodel.ScreenDestination
@@ -144,6 +145,12 @@ fun FileExplorerScreen(
     val statusMessage by viewModel.statusMessage.collectAsState()
     val startInFilesByDefault by viewModel.startInFilesByDefault.collectAsState()
     val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
+    val vmHasStoragePermission by viewModel.hasStoragePermission.collectAsState()
+    val storagePermissionState = rememberStoragePermissionState(
+        onPermissionChanged = { viewModel.refreshStoragePermission() },
+        onPermissionGranted = { viewModel.refreshStoragePermission() }
+    )
+    val hasAllFilesAccess = storagePermissionState.hasPermission && vmHasStoragePermission
 
     var isSearching by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
@@ -1046,6 +1053,55 @@ fun FileExplorerScreen(
                     }
                 }
 
+                if (!hasAllFilesAccess) {
+                    Surface(
+                        color = GoldAccent.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                tint = GoldAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Chưa có quyền truy cập toàn bộ bộ nhớ",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                )
+                                Text(
+                                    text = "Cấp quyền All Files Access để đọc và quản lý tệp.",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { storagePermissionState.requestPermission() },
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("explorer_grant_storage_permission_button")
+                            ) {
+                                Text("Cấp quyền", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 // 4. Main Body: Single Pane or Dual-Pane Split Screen
                 Box(modifier = Modifier.weight(1f)) {
                     if (isDualPane) {
@@ -1119,6 +1175,8 @@ fun FileExplorerScreen(
                                             extractFolderPickerTarget = File(item.path)
                                         },
                                         windowInstanceId = windowInstanceId,
+                                        hasStoragePermission = hasAllFilesAccess,
+                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1197,6 +1255,8 @@ fun FileExplorerScreen(
                                             extractFolderPickerTarget = File(item.path)
                                         },
                                         windowInstanceId = windowInstanceId,
+                                        hasStoragePermission = hasAllFilesAccess,
+                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1275,6 +1335,8 @@ fun FileExplorerScreen(
                                             extractFolderPickerTarget = File(item.path)
                                         },
                                         windowInstanceId = windowInstanceId,
+                                        hasStoragePermission = hasAllFilesAccess,
+                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1353,6 +1415,8 @@ fun FileExplorerScreen(
                                             extractFolderPickerTarget = File(item.path)
                                         },
                                         windowInstanceId = windowInstanceId,
+                                        hasStoragePermission = hasAllFilesAccess,
+                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1421,6 +1485,8 @@ fun FileExplorerScreen(
                                 extractFolderPickerTarget = File(item.path)
                             },
                             windowInstanceId = windowInstanceId,
+                            hasStoragePermission = hasAllFilesAccess,
+                            onRequestStoragePermission = { storagePermissionState.requestPermission() },
                             onCrossWindowDrop = { paths, targetDir ->
                                 val validFiles = paths.map(::File).filter { it.exists() }
                                 if (validFiles.isNotEmpty()) {
@@ -2404,6 +2470,8 @@ private fun PaneContent(
     onExtractHere: (FileItem) -> Unit,
     onExtractToFolder: (FileItem) -> Unit,
     windowInstanceId: String,
+    hasStoragePermission: Boolean = true,
+    onRequestStoragePermission: () -> Unit = {},
     onCrossWindowDrop: (List<String>, File) -> Unit
 ) {
     val context = LocalContext.current
@@ -2479,20 +2547,54 @@ private fun PaneContent(
                     .clickable { onFocus() },
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                ) {
                     Icon(
-                        imageVector = if (isPaneDragOver) Icons.Default.MoveToInbox else Icons.Default.FolderOpen,
+                        imageVector = when {
+                            isPaneDragOver -> Icons.Default.MoveToInbox
+                            !hasStoragePermission -> Icons.Default.LockOpen
+                            else -> Icons.Default.FolderOpen
+                        },
                         contentDescription = null,
-                        tint = if (isPaneDragOver) CyanAccent else TextMuted,
+                        tint = when {
+                            isPaneDragOver -> CyanAccent
+                            !hasStoragePermission -> GoldAccent
+                            else -> TextMuted
+                        },
                         modifier = Modifier.size(54.dp)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = if (isPaneDragOver) "Thả vào đây để chọn Cắt / Sao chép / Nén / Giải nén" else "Thư mục trống",
-                        color = if (isPaneDragOver) CyanAccent else TextMuted,
+                        text = when {
+                            isPaneDragOver -> "Thả vào đây để chọn Cắt / Sao chép / Nén / Giải nén"
+                            !hasStoragePermission -> "Cần cấp quyền truy cập bộ nhớ thiết bị để hiển thị tệp"
+                            else -> "Thư mục trống"
+                        },
+                        color = when {
+                            isPaneDragOver -> CyanAccent
+                            !hasStoragePermission -> TextPrimary
+                            else -> TextMuted
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isPaneDragOver) FontWeight.Bold else FontWeight.Normal
+                        fontWeight = if (isPaneDragOver || !hasStoragePermission) FontWeight.Bold else FontWeight.Normal
                     )
+                    if (!hasStoragePermission && !isPaneDragOver) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = onRequestStoragePermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("pane_grant_storage_permission_button")
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Cấp quyền truy cập tệp", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         } else if (isGridView) {

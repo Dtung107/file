@@ -1,12 +1,6 @@
 package com.example.filemanager.ui.home
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.os.Environment
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -29,7 +23,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -39,17 +32,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.filemanager.model.FileItem
-import com.example.filemanager.model.StorageVolumeInfo
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
 import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
 import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
 import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
-import com.example.filemanager.ui.source.BackupSourceDownloadDialog
+import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.ui.theme.*
@@ -71,58 +62,17 @@ fun HomeScreen(
     onNavigateToSourcePackage: () -> Unit = {},
     onNavigateToSettings: () -> Unit
 ) {
-    val context = LocalContext.current
     val storageVolumes by viewModel.storageVolumes.collectAsState()
     val currentDirectory by viewModel.currentDirectory.collectAsState()
     val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
     var showGitHubDialog by remember { mutableStateOf(false) }
-    var showBackupSourceDialog by remember { mutableStateOf(false) }
 
-    fun checkPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        }
-    }
-
-    var hasPermission by remember { mutableStateOf(checkPermission()) }
-
-    val manageStorageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        hasPermission = checkPermission()
-        if (hasPermission) viewModel.refreshStorageVolumes()
-    }
-
-    val standardPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        hasPermission = checkPermission()
-        if (hasPermission) viewModel.refreshStorageVolumes()
-    }
-
-    fun requestStoragePermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                }
-                manageStorageLauncher.launch(intent)
-            } catch (e: Exception) {
-                val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                manageStorageLauncher.launch(intent)
-            }
-        } else {
-            standardPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                )
-            )
-        }
-    }
+    val storagePermissionState = rememberStoragePermissionState(
+        onPermissionChanged = { viewModel.refreshStoragePermission() },
+        onPermissionGranted = { viewModel.refreshStoragePermission() }
+    )
+    val hasPermission = storagePermissionState.hasPermission
 
     val safLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -304,11 +254,13 @@ fun HomeScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    onClick = { requestStoragePermission() },
+                                    onClick = { storagePermissionState.requestPermission() },
                                     colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_grant_storage_permission_button")
                                 ) {
                                     Text("Cấp quyền", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -371,25 +323,6 @@ fun HomeScreen(
                     }
                 }
 
-                val backupWindowSection: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PremiumSectionHeader(
-                            title = "TIỆN ÍCH DỰ PHÒNG AI STUDIO PREVIEW",
-                            accentColor = CyanAccent
-                        )
-                        PremiumFeatureCard(
-                            title = "Cửa sổ dự phòng: Tải về mã nguồn cập nhật",
-                            subtitle = "Xuất .ZIP, đồng bộ từ GitHub về máy & đẩy 1-chạm tạo .APK",
-                            icon = Icons.Default.Backup,
-                            accentColor = GoldAccent,
-                            badgeText = "DỰ PHÒNG",
-                            modifier = Modifier.testTag("home_backup_source_card")
-                        ) {
-                            showBackupSourceDialog = true
-                        }
-                    }
-                }
-
                 if (isLandscape) {
                     Row(
                         modifier = Modifier
@@ -420,8 +353,7 @@ fun HomeScreen(
                         ) {
                             sourcePackageTabSection()
                             storageTabsSection()
-                            backupWindowSection()
-                            Spacer(modifier = Modifier.height(64.dp))
+                            Spacer(modifier = Modifier.height(120.dp))
                         }
                     }
                 } else {
@@ -443,10 +375,8 @@ fun HomeScreen(
                         item { sourcePackageTabSection() }
                         // 4. Bộ nhớ trong & Thẻ nhớ SD
                         item { storageTabsSection() }
-                        // 5. Cửa sổ dự phòng tải về & đồng bộ mã nguồn (AI Studio Preview <-> Điện thoại)
-                        item { backupWindowSection() }
                         // Khoảng trống bên dưới để tích hợp thêm tiện ích mở rộng
-                        item { Spacer(modifier = Modifier.height(72.dp)) }
+                        item { Spacer(modifier = Modifier.height(140.dp)) }
                     }
                 }
             }
@@ -458,13 +388,6 @@ fun HomeScreen(
             pushManager = viewModel.gitHubPushManager,
             defaultDirectory = currentDirectory,
             onDismiss = { showGitHubDialog = false }
-        )
-    }
-
-    if (showBackupSourceDialog) {
-        BackupSourceDownloadDialog(
-            pushManager = viewModel.gitHubPushManager,
-            onDismiss = { showBackupSourceDialog = false }
         )
     }
 }
