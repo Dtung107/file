@@ -12,11 +12,20 @@ import com.example.filemanager.extensions.network.UpdateRefRequestDto
 import com.example.filemanager.extensions.network.WorkflowDispatchRequestDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import retrofit2.Response
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SourceCodeEntry(
     val relativePath: String,
@@ -229,43 +238,106 @@ class GitHubIntegrationService(
                     is ServiceCallResult.NetworkFailure -> return@safeApiCall headRes
                 }
 
-                // 2. Upload Git blobs
-                val treeEntries = ArrayList<GitTreeEntryDto>(entries.size)
-                entries.forEachIndexed { index, entry ->
-                    val pct = 0.25f + (0.50f * (index + 1).toFloat() / entries.size.toFloat())
-                    onProgress(pct, "Đang đẩy tệp (${index + 1}/${entries.size}): ${entry.relativePath}")
+                // 2. Prepare Git tree entries:
+                // - Small valid UTF-8 text files are embedded inline in POST /git/trees (zero extra round-trips)
+                // - Binary / large files upload concurrently with bounded parallelism (Semaphore)
+                val inlineEntries = ArrayList<GitTreeEntryDto>()
+                val binaryEntries = ArrayList<SourceCodeEntry>()
+                var cumulativeInlineBytes = 0
 
-                    val blobResp = api.createBlob(
-                        authorization = auth,
-                        owner = owner,
-                        repo = repoName,
-                        request = CreateBlobRequestDto(
-                            base64Content = Base64.getEncoder().encodeToString(entry.bytes),
-                            encoding = "base64"
+                for (entry in entries) {
+                    val inlineText = tryDecodeInlineUtf8Text(entry.bytes, cumulativeInlineBytes)
+                    if (inlineText != null) {
+                        cumulativeInlineBytes += entry.bytes.size
+                        inlineEntries.add(
+                            GitTreeEntryDto(
+                                path = entry.relativePath,
+                                mode = if (entry.executable) "100755" else "100644",
+                                type = "blob",
+                                sha = null,
+                                content = inlineText
+                            )
                         )
-                    )
-                    if (blobResp.code() == 401) {
-                        return@safeApiCall ServiceCallResult.AuthExpired("Mã Token không hợp lệ hoặc đã hết hạn (401).")
+                    } else {
+                        binaryEntries.add(entry)
                     }
-                    if (!blobResp.isSuccessful) {
-                        return@safeApiCall ServiceCallResult.HttpFailure(
-                            blobResp.code(),
-                            "Lỗi tải tệp ${entry.relativePath} (HTTP ${blobResp.code()}): ${parseGitHubError(blobResp)}"
-                        )
-                    }
-                    val blobSha = blobResp.body()?.sha.orEmpty()
-                    if (blobSha.isBlank()) {
-                        return@safeApiCall ServiceCallResult.HttpFailure(500, "GitHub không trả về SHA cho tệp ${entry.relativePath}.")
+                }
+
+                onProgress(
+                    0.35f,
+                    "Đang đóng gói ${inlineEntries.size} tệp văn bản & ${binaryEntries.size} tệp nhị phân..."
+                )
+
+                val uploadedBinaryEntries = if (binaryEntries.isEmpty()) {
+                    emptyList()
+                } else {
+                    val completedCounter = AtomicInteger(inlineEntries.size)
+                    val semaphore = Semaphore(MAX_CONCURRENT_BLOB_UPLOADS)
+                    val binaryResults = coroutineScope {
+                        binaryEntries.map { entry ->
+                            async {
+                                semaphore.withPermit {
+                                    val blobResp = api.createBlob(
+                                        authorization = auth,
+                                        owner = owner,
+                                        repo = repoName,
+                                        request = CreateBlobRequestDto(
+                                            base64Content = Base64.getEncoder().encodeToString(entry.bytes),
+                                            encoding = "base64"
+                                        )
+                                    )
+                                    val done = completedCounter.incrementAndGet()
+                                    val pct = 0.35f + (0.42f * done.toFloat() / entries.size.toFloat())
+                                    onProgress(pct, "Đang đồng bộ ($done/${entries.size}): ${entry.relativePath}")
+
+                                    when {
+                                        blobResp.code() == 401 ->
+                                            ServiceCallResult.AuthExpired("Mã Token không hợp lệ hoặc đã hết hạn (401).")
+                                        !blobResp.isSuccessful ->
+                                            ServiceCallResult.HttpFailure(
+                                                blobResp.code(),
+                                                "Lỗi tải tệp ${entry.relativePath} (HTTP ${blobResp.code()}): ${parseGitHubError(blobResp)}"
+                                            )
+                                        else -> {
+                                            val blobSha = blobResp.body()?.sha.orEmpty()
+                                            if (blobSha.isBlank()) {
+                                                ServiceCallResult.HttpFailure(
+                                                    500,
+                                                    "GitHub không trả về SHA cho tệp ${entry.relativePath}."
+                                                )
+                                            } else {
+                                                ServiceCallResult.Success(
+                                                    GitTreeEntryDto(
+                                                        path = entry.relativePath,
+                                                        mode = if (entry.executable) "100755" else "100644",
+                                                        type = "blob",
+                                                        sha = blobSha,
+                                                        content = null
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }.awaitAll()
                     }
 
-                    treeEntries.add(
-                        GitTreeEntryDto(
-                            path = entry.relativePath,
-                            mode = if (entry.executable) "100755" else "100644",
-                            type = "blob",
-                            sha = blobSha
-                        )
-                    )
+                    val collected = ArrayList<GitTreeEntryDto>(binaryResults.size)
+                    for (res in binaryResults) {
+                        when (res) {
+                            is ServiceCallResult.Success -> collected.add(res.data)
+                            is ServiceCallResult.AuthExpired -> return@safeApiCall res
+                            is ServiceCallResult.HttpFailure -> return@safeApiCall res
+                            is ServiceCallResult.NetworkFailure -> return@safeApiCall res
+                        }
+                    }
+                    collected
+                }
+
+                val treeEntries = ArrayList<GitTreeEntryDto>(inlineEntries.size + uploadedBinaryEntries.size).apply {
+                    addAll(inlineEntries)
+                    addAll(uploadedBinaryEntries)
                 }
 
                 // 3. Create Git tree
@@ -618,8 +690,28 @@ class GitHubIntegrationService(
         }
     }
 
+    private fun tryDecodeInlineUtf8Text(bytes: ByteArray, cumulativeBytes: Int): String? {
+        if (bytes.size > MAX_INLINE_TEXT_BYTES) return null
+        if (cumulativeBytes + bytes.size > MAX_TOTAL_INLINE_BYTES) return null
+        if (bytes.isEmpty()) return ""
+        for (b in bytes) {
+            if (b == 0.toByte()) return null
+        }
+        return try {
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     companion object {
         const val DEFAULT_WORKFLOW_FILE = "android.yml"
+        private const val MAX_INLINE_TEXT_BYTES = 256 * 1024
+        private const val MAX_TOTAL_INLINE_BYTES = 4 * 1024 * 1024
+        private const val MAX_CONCURRENT_BLOB_UPLOADS = 6
     }
 }
 

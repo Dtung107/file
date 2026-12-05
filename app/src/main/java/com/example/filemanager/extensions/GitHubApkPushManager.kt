@@ -10,10 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.util.zip.ZipInputStream
 
 data class GitHubUserProfile(
     val login: String,
@@ -61,7 +58,7 @@ data class GitHubExtensionState(
     val verifiedUser: GitHubUserProfile? = null,
     val savedRepoName: String = DEFAULT_REPO_NAME,
     val pinnedRepoName: String = "",
-    val singleDefaultRepoMode: Boolean = true,
+    val singleDefaultRepoMode: Boolean = false,
     val savedSourceDirPath: String = "",
     val isValidating: Boolean = false,
     val isPushing: Boolean = false,
@@ -167,7 +164,7 @@ class PrefsGitHubTokenStorage(context: Context) : GitHubTokenStorage {
     }
 
     override fun isSingleDefaultRepoMode(): Boolean =
-        prefs.getBoolean(KEY_SINGLE_REPO_MODE, true)
+        prefs.getBoolean(KEY_SINGLE_REPO_MODE, false)
 
     override fun setSingleDefaultRepoMode(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SINGLE_REPO_MODE, enabled).apply()
@@ -504,31 +501,21 @@ class GitHubApkPushManager(
                 is ServiceCallResult.NetworkFailure -> return failPush(pushRes.message)
             }
 
-            // Step 5: Trigger GitHub Actions workflow dispatch explicitly
-            updateProgress(0.97f, "Đang kích hoạt GitHub Actions biên dịch .APK...")
-            val workflowFile = pushSummary.workflowFilePath ?: ".github/workflows/${GitHubIntegrationService.DEFAULT_WORKFLOW_FILE}"
-            val dispatchSummary = when (
-                val dispatchRes = service.triggerApkWorkflowBuild(
-                    rawToken = cleanToken,
-                    owner = owner,
-                    repoName = repoInfo.name,
-                    workflowFileName = workflowFile,
-                    ref = repoInfo.defaultBranch
-                )
-            ) {
-                is ServiceCallResult.Success -> dispatchRes.data
+            // Step 5: Branch ref update already triggers `on: push` workflow once.
+            // Query the active run URL without calling workflow_dispatch to prevent duplicate builds.
+            updateProgress(0.97f, "Đang lấy liên kết tiến trình biên dịch .APK trên GitHub Actions...")
+            val latestRun = when (val runRes = service.fetchLatestWorkflowRun(cleanToken, owner, repoInfo.name)) {
+                is ServiceCallResult.Success -> runRes.data
                 is ServiceCallResult.AuthExpired -> {
                     handle401DuringPush()
-                    return GitHubPushResult.AuthError(dispatchRes.message, invalidTokenGuideSteps())
+                    return GitHubPushResult.AuthError(runRes.message, invalidTokenGuideSteps())
                 }
                 is ServiceCallResult.HttpFailure,
                 is ServiceCallResult.NetworkFailure -> null
             }
 
             val repoUrl = repoInfo.htmlUrl.ifBlank { "https://github.com/$owner/${repoInfo.name}" }
-            val actionsUrl = dispatchSummary?.latestRunUrl
-                ?: dispatchSummary?.actionsUrl
-                ?: "$repoUrl/actions"
+            val actionsUrl = latestRun?.htmlUrl?.takeIf { it.isNotBlank() } ?: "$repoUrl/actions"
 
             val success = GitHubPushResult.Success(
                 repoFullName = repoInfo.fullName,
@@ -536,19 +523,23 @@ class GitHubApkPushManager(
                 actionsUrl = actionsUrl,
                 uploadedFilesCount = pushSummary.uploadedFilesCount,
                 workflowIncluded = pushSummary.workflowFilePath != null,
-                workflowDispatched = dispatchSummary?.dispatchedExplicitly == true
+                workflowDispatched = pushSummary.workflowFilePath != null || latestRun != null
             )
 
             _state.value = _state.value.copy(
                 isPushing = false,
                 pushProgress = 1f,
-                pushStatusText = "Hoàn tất! Đã đẩy ${pushSummary.uploadedFilesCount} tệp và kích hoạt build .APK trên GitHub Actions.",
+                pushStatusText = "Hoàn tất! Đã đẩy ${pushSummary.uploadedFilesCount} tệp trong 1 commit và kích hoạt 1 luồng build .APK.",
                 lastPushSuccess = success,
                 lastPushError = null
             )
             success
         } catch (e: CancellationException) {
             throw e
+        } catch (e: InvalidZipSignatureException) {
+            failPush(e.message ?: "Tệp .zip không có chữ ký ZIP hợp lệ (50 4B 03 04).")
+        } catch (e: ZipSlipSecurityException) {
+            failPush(e.message ?: "Phát hiện đường dẫn nguy hiểm (Zip Slip) trong tệp .zip.")
         } catch (e: Exception) {
             val safe = redactToken(
                 "Lỗi không mong muốn khi đẩy mã nguồn: ${e.localizedMessage ?: "Thử lại"}",
@@ -673,7 +664,7 @@ class GitHubApkPushManager(
     private fun collectProjectFiles(rootDir: File): List<SourceCodeEntry> {
         val results = mutableListOf<SourceCodeEntry>()
         val rootPath = rootDir.canonicalPath
-        val ignoredDirs = setOf(".git", ".gradle", "build", ".idea", ".cxx", "node_modules", "__pycache__", ".dart_tool")
+        val ignoredDirs = SecureZipParser.IGNORED_DIRECTORIES
         val maxFileSizeBytes = 8L * 1024L * 1024L // 8 MB safety ceiling per mobile API upload
 
         fun walk(dir: File) {
@@ -709,65 +700,7 @@ class GitHubApkPushManager(
     }
 
     private fun collectEntriesFromZip(zipFile: File): List<SourceCodeEntry> {
-        val rawEntries = mutableListOf<SourceCodeEntry>()
-        val ignoredSegments = setOf(".git", ".gradle", "build", ".idea", ".cxx", "node_modules", "__pycache__", ".dart_tool", "__MACOSX")
-        val maxFileSizeBytes = 8L * 1024L * 1024L
-
-        ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
-            val buffer = ByteArray(16 * 1024)
-            var entry = zis.nextEntry
-            while (entry != null && rawEntries.size < 800) {
-                if (!entry.isDirectory) {
-                    val normalizedPath = entry.name
-                        .replace('\\', '/')
-                        .trimStart('/')
-                    val segments = normalizedPath.split('/').filter { it.isNotBlank() }
-                    val hasIgnoredDir = segments.dropLast(1).any { it in ignoredSegments }
-                    if (segments.isNotEmpty() && !hasIgnoredDir && !normalizedPath.contains("..")) {
-                        val out = java.io.ByteArrayOutputStream()
-                        var total = 0L
-                        var exceeded = false
-                        while (true) {
-                            val read = zis.read(buffer)
-                            if (read <= 0) break
-                            total += read
-                            if (total > maxFileSizeBytes) {
-                                exceeded = true
-                                break
-                            }
-                            out.write(buffer, 0, read)
-                        }
-                        if (!exceeded) {
-                            val cleanRel = segments.joinToString("/")
-                            val fileName = segments.last()
-                            val isExec = fileName == "gradlew" || fileName.endsWith(".sh", ignoreCase = true)
-                            rawEntries.add(
-                                SourceCodeEntry(
-                                    relativePath = cleanRel,
-                                    bytes = out.toByteArray(),
-                                    executable = isExec
-                                )
-                            )
-                        }
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-
-        // Unwrap redundant single top-level directory (e.g. "my-project-main/app/..." -> "app/...")
-        if (rawEntries.isNotEmpty()) {
-            val topSegments = rawEntries.mapNotNull { it.relativePath.substringBefore('/', missingDelimiterValue = "").takeIf { s -> s.isNotBlank() } }
-            if (topSegments.size == rawEntries.size) {
-                val commonRoot = topSegments.first()
-                if (commonRoot != ".github" && topSegments.all { it == commonRoot }) {
-                    val prefix = "$commonRoot/"
-                    return rawEntries.map { it.copy(relativePath = it.relativePath.removePrefix(prefix)) }
-                }
-            }
-        }
-        return rawEntries
+        return SecureZipParser.parseArchiveEntries(zipFile)
     }
 
     companion object {
@@ -851,6 +784,10 @@ class GitHubApkPushManager(
               push:
                 branches: [ main, master ]
               workflow_dispatch:
+
+            concurrency:
+              group: ${'$'}{{ github.workflow }}-${'$'}{{ github.ref }}
+              cancel-in-progress: true
 
             permissions:
               contents: write

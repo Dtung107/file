@@ -87,7 +87,8 @@ data class GitTreeEntryDto(
     @Json(name = "path") val path: String,
     @Json(name = "mode") val mode: String,
     @Json(name = "type") val type: String = "blob",
-    @Json(name = "sha") val sha: String
+    @Json(name = "sha") val sha: String? = null,
+    @Json(name = "content") val content: String? = null
 )
 
 @JsonClass(generateAdapter = true)

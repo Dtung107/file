@@ -81,6 +81,7 @@ import com.example.MainActivity
 import com.example.SecondaryWindowActivity
 import com.example.filemanager.apk.ApkInstaller
 import com.example.filemanager.model.*
+import com.example.filemanager.quickshare.QuickShareDialog
 import com.example.filemanager.ui.archive.CreateArchiveDialog
 import com.example.filemanager.ui.archive.FolderPickerDialog
 import com.example.filemanager.utils.CrossWindowTransferBus
@@ -183,6 +184,7 @@ fun FileExplorerScreen(
     var isCalculatingInfoHash by remember { mutableStateOf(false) }
 
     var showConnectionsDialog by remember { mutableStateOf(false) }
+    var quickShareTargetFiles by remember { mutableStateOf<List<File>?>(null) }
 
     // Cross-window Drag & Drop state (between independent windows or Dual Pane)
     val windowInstanceId = remember { UUID.randomUUID().toString() }
@@ -595,6 +597,20 @@ fun FileExplorerScreen(
                                                 if (!FileUtils.shareFiles(context, shareableSelectedFiles)) {
                                                     Toast.makeText(context, "Không thể chia sẻ tệp đã chọn", Toast.LENGTH_SHORT).show()
                                                 }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Chia sẻ nhanh đa nền tảng (QR/P2P)",
+                                                    color = CyanGlow
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.WifiTethering, null, tint = CyanGlow) },
+                                            onClick = {
+                                                showSelectionMoreMenu = false
+                                                quickShareTargetFiles = shareableSelectedFiles
+                                                viewModel.clearSelection()
                                             }
                                         )
                                     }
@@ -1649,6 +1665,13 @@ fun FileExplorerScreen(
                 }
             },
             containerColor = CharcoalSurfaceVariant
+        )
+    }
+
+    quickShareTargetFiles?.let { filesToShare ->
+        QuickShareDialog(
+            initialFiles = filesToShare,
+            onDismiss = { quickShareTargetFiles = null }
         )
     }
 

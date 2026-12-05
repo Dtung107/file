@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -34,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.filemanager.model.FileItem
+import com.example.filemanager.quickshare.QuickShareDialog
+import com.example.filemanager.quickshare.QuickShareEngine
+import com.example.filemanager.quickshare.QuickShareHomeCard
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
@@ -62,11 +66,14 @@ fun HomeScreen(
     onNavigateToSourcePackage: () -> Unit = {},
     onNavigateToSettings: () -> Unit
 ) {
+    val context = LocalContext.current
     val storageVolumes by viewModel.storageVolumes.collectAsState()
     val currentDirectory by viewModel.currentDirectory.collectAsState()
     val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
+    val quickShareState by QuickShareEngine.state.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
     var showGitHubDialog by remember { mutableStateOf(false) }
+    var showQuickShareDialog by remember { mutableStateOf(false) }
 
     val storagePermissionState = rememberStoragePermissionState(
         onPermissionChanged = { viewModel.refreshStoragePermission() },
@@ -323,6 +330,26 @@ fun HomeScreen(
                     }
                 }
 
+                val quickShareTabSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumSectionHeader(
+                            title = "TIỆN ÍCH MỞ RỘNG • CHIA SẺ ĐA NỀN TẢNG",
+                            accentColor = CyanGlow
+                        )
+                        QuickShareHomeCard(
+                            state = quickShareState,
+                            onOpenQuickShare = { showQuickShareDialog = true },
+                            onToggleQuickShare = {
+                                if (quickShareState.isSharingActive) {
+                                    QuickShareEngine.stopSharing()
+                                } else {
+                                    QuickShareEngine.startSharing(context)
+                                }
+                            }
+                        )
+                    }
+                }
+
                 if (isLandscape) {
                     Row(
                         modifier = Modifier
@@ -353,7 +380,8 @@ fun HomeScreen(
                         ) {
                             sourcePackageTabSection()
                             storageTabsSection()
-                            Spacer(modifier = Modifier.height(120.dp))
+                            quickShareTabSection()
+                            Spacer(modifier = Modifier.height(64.dp))
                         }
                     }
                 } else {
@@ -375,8 +403,9 @@ fun HomeScreen(
                         item { sourcePackageTabSection() }
                         // 4. Bộ nhớ trong & Thẻ nhớ SD
                         item { storageTabsSection() }
-                        // Khoảng trống bên dưới để tích hợp thêm tiện ích mở rộng
-                        item { Spacer(modifier = Modifier.height(140.dp)) }
+                        // 5. Tiện ích mở rộng: Chia sẻ nhanh đa nền tảng
+                        item { quickShareTabSection() }
+                        item { Spacer(modifier = Modifier.height(56.dp)) }
                     }
                 }
             }
@@ -388,6 +417,16 @@ fun HomeScreen(
             pushManager = viewModel.gitHubPushManager,
             defaultDirectory = currentDirectory,
             onDismiss = { showGitHubDialog = false }
+        )
+    }
+
+    if (showQuickShareDialog) {
+        QuickShareDialog(
+            onDismiss = { showQuickShareDialog = false },
+            onOpenFile = { file ->
+                file.parentFile?.let { onNavigateToFiles(it) }
+                showQuickShareDialog = false
+            }
         )
     }
 }

@@ -601,7 +601,7 @@ fun GitHubExtensionSummaryCard(
                         )
                         Text(
                             text = if (verifiedUser != null) {
-                                "Đã xác thực @${verifiedUser.login} • Repo mặc định: ${gitHubState.effectiveRepoName}"
+                                "Đã xác thực @${verifiedUser.login} • Repo: ${gitHubState.effectiveRepoName}"
                             } else {
                                 "Tạo GitHub Token đầy đủ quyền & tự động build .apk"
                             },

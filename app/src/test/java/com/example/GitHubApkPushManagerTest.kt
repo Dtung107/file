@@ -220,7 +220,12 @@ class GitHubApkPushManagerTest {
         assertTrue(uploadedPaths.contains(".github/workflows/android.yml"))
         assertTrue(uploadedPaths.contains("app/Main.kt"))
         assertTrue(uploadedPaths.contains("build.gradle.kts"))
-        assertTrue(seenPaths.contains("POST /repos/builder/my-apk-app/actions/workflows/android.yml/dispatches"))
+        // Inline UTF-8 text tree entries avoid redundant sequential /git/blobs uploads
+        assertFalse(seenPaths.any { it.endsWith("/git/blobs") })
+        assertTrue((0 until treeArray.length()).all { idx -> treeArray.getJSONObject(idx).has("content") })
+        // Updating the branch ref already triggers `on: push`; must NOT fire a duplicate /dispatches build
+        assertFalse(seenPaths.any { it.endsWith("/dispatches") })
+        assertTrue(seenPaths.contains("GET /repos/builder/my-apk-app/actions/runs"))
     }
 
     @Test
