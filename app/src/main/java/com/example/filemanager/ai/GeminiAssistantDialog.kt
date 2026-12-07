@@ -165,10 +165,14 @@ fun GeminiAssistantDialog(
     val messages by aiViewModel.messages.collectAsState()
     val attachedFile by aiViewModel.attachedFile.collectAsState()
     val insightsState by aiViewModel.folderInsightsState.collectAsState()
+    val appCheckDiag by aiViewModel.appCheckDiagnostics.collectAsState()
+    val isTestingAppCheck by aiViewModel.isRunningAppCheckTest.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var promptInput by remember { mutableStateOf("") }
     var isImportingFile by remember { mutableStateOf(false) }
+    var showAppCheckPanel by remember { mutableStateOf(false) }
+    var manualDebugTokenInput by remember { mutableStateOf(getSavedManualDebugToken(context)) }
 
     LaunchedEffect(initialFile) {
         if (initialFile != null) {
@@ -262,6 +266,23 @@ fun GeminiAssistantDialog(
                             fontSize = 11.sp
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            showAppCheckPanel = !showAppCheckPanel
+                            if (showAppCheckPanel && appCheckDiag == null) {
+                                aiViewModel.refreshAppCheckDiagnostics(forceRefresh = false)
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("gemini_appcheck_diag_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = "Kiểm tra & Cấu hình App Check",
+                            tint = if (appCheckDiag?.isSuccess == false) ColorErrorRed else CyanGlow
+                        )
+                    }
                     if (messages.isNotEmpty() && selectedTab == 0) {
                         IconButton(
                             onClick = { aiViewModel.clearConversation() },
@@ -286,6 +307,23 @@ fun GeminiAssistantDialog(
                             tint = TextSecondary
                         )
                     }
+                }
+
+                if (showAppCheckPanel) {
+                    AppCheckDiagnosticsCard(
+                        diagnostic = appCheckDiag,
+                        isRunning = isTestingAppCheck,
+                        manualTokenInput = manualDebugTokenInput,
+                        onManualTokenChange = { manualDebugTokenInput = it },
+                        onGenerateUuid = { manualDebugTokenInput = generateOrReadLocalDebugUuid(context) },
+                        onSaveManualToken = { aiViewModel.applyManualDebugToken(manualDebugTokenInput) },
+                        onSwitchToRecaptcha = {
+                            manualDebugTokenInput = ""
+                            aiViewModel.switchToRecaptchaProvider()
+                        },
+                        onRunTest = { aiViewModel.refreshAppCheckDiagnostics(forceRefresh = true) },
+                        onClose = { showAppCheckPanel = false }
+                    )
                 }
 
                 // Mode tabs
@@ -572,10 +610,26 @@ fun GeminiAssistantDialog(
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(11.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text("Lỗi Gemini AI", color = ColorErrorRed, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                                                 Text(st.message, color = TextPrimary, fontSize = 12.sp)
+                                                if ("app check" in st.message.lowercase() || "recaptcha" in st.message.lowercase()) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            showAppCheckPanel = true
+                                                            aiViewModel.refreshAppCheckDiagnostics(forceRefresh = true)
+                                                        },
+                                                        border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f)),
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                        modifier = Modifier.heightIn(min = 48.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.Security, null, tint = CyanGlow, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Mở chẩn đoán App Check", color = CyanGlow, fontSize = 11.5.sp)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -722,12 +776,32 @@ fun GeminiAssistantDialog(
                                     border = BorderStroke(1.dp, ColorErrorRed.copy(alpha = 0.5f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = st.message,
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = st.message,
+                                            color = TextPrimary,
+                                            fontSize = 12.sp
+                                        )
+                                        if ("app check" in st.message.lowercase() || "recaptcha" in st.message.lowercase()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    showAppCheckPanel = true
+                                                    aiViewModel.refreshAppCheckDiagnostics(forceRefresh = true)
+                                                },
+                                                border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f)),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.Default.Security, null, tint = CyanGlow, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Mở chẩn đoán App Check", color = CyanGlow, fontSize = 11.5.sp)
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -762,6 +836,178 @@ fun GeminiAssistantDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppCheckDiagnosticsCard(
+    diagnostic: AppCheckDiagnosticResult?,
+    isRunning: Boolean,
+    manualTokenInput: String,
+    onManualTokenChange: (String) -> Unit,
+    onGenerateUuid: () -> Unit,
+    onSaveManualToken: () -> Unit,
+    onSwitchToRecaptcha: () -> Unit,
+    onRunTest: () -> Unit,
+    onClose: () -> Unit
+) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Surface(
+        color = CharcoalSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("gemini_appcheck_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(12.dp)
+                .verticalScroll(rememberScrollState())
+                .heightIn(max = 300.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Security, null, tint = CyanGlow, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Chẩn đoán & Cấu hình App Check",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Close, "Đóng bảng App Check", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            val modeName = (diagnostic?.providerMode ?: activeAppCheckProviderMode).name
+            val sha1 = diagnostic?.apkSha1 ?: getApkSigningSha1(LocalContext.current)
+            Text(
+                text = "Provider hiện tại: $modeName\nAPK SHA-1: $sha1",
+                color = TextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+
+            if (diagnostic != null) {
+                val ok = diagnostic.isSuccess
+                Text(
+                    text = if (ok) {
+                        "Trạng thái: Hợp lệ (Token ${diagnostic.tokenLength} ký tự)"
+                    } else {
+                        "Lỗi gốc: ${diagnostic.errorDetail ?: "Không xác định"}"
+                    },
+                    color = if (ok) ColorSuccessGreen else ColorErrorRed,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onRunTest,
+                    enabled = !isRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (isRunning) "Đang kiểm tra..." else "Kiểm tra App Check",
+                        fontSize = 11.5.sp,
+                        color = Color.White
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSwitchToRecaptcha,
+                    enabled = !isRunning,
+                    border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Dùng reCAPTCHA", fontSize = 11.sp, color = CyanGlow)
+                }
+            }
+
+            HorizontalDivider(color = CharcoalSurfaceHighlight)
+
+            Text(
+                text = "Nếu reCAPTCHA Enterprise bị chặn trên thiết bị, bạn có thể nhập Debug Token từ Firebase Console (App Check → File Manager Pro → Manage debug tokens):",
+                color = TextMuted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+
+            OutlinedTextField(
+                value = manualTokenInput,
+                onValueChange = onManualTokenChange,
+                singleLine = true,
+                placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", fontSize = 11.sp, color = TextMuted) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CharcoalBackground,
+                    unfocusedContainerColor = CharcoalBackground,
+                    focusedBorderColor = CyanGlow,
+                    unfocusedBorderColor = CharcoalSurfaceHighlight,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gemini_debug_token_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onGenerateUuid()
+                    },
+                    border = BorderStroke(1.dp, VioletGlow.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Tạo UUID", fontSize = 11.sp, color = VioletGlow)
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (manualTokenInput.isNotBlank()) {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(manualTokenInput.trim()))
+                        }
+                    },
+                    enabled = manualTokenInput.isNotBlank(),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Chép", fontSize = 11.sp, color = GoldAccent)
+                }
+                Button(
+                    onClick = onSaveManualToken,
+                    enabled = manualTokenInput.isNotBlank() && !isRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = VioletGlow),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("gemini_save_debug_token_button")
+                ) {
+                    Text("Áp dụng Token", fontSize = 11.sp, color = Color.White)
                 }
             }
         }

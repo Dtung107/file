@@ -1,9 +1,10 @@
 package com.example.filemanager.ai
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.utils.FileUtils
@@ -109,18 +110,44 @@ internal object GeminiFailoverPolicy {
             TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
     }
 
-    fun formatUserFacingError(rawMessage: String?, providerMode: AppCheckProviderMode): String {
+    fun formatUserFacingError(
+        rawMessage: String?,
+        providerMode: AppCheckProviderMode,
+        diagnostic: AppCheckDiagnosticResult? = null
+    ): String {
         val base = rawMessage?.takeIf { it.isNotBlank() }
             ?: "Không thể kết nối Gemini AI. Kiểm tra mạng hoặc cấu hình App Check."
-        if ("app check" in base.lowercase()) {
-            return "$base\n\nGợi ý khắc phục (Mode: ${providerMode.name}): " +
-                "Kiểm tra kết nối mạng, ngày/giờ hệ thống chính xác, và cài đặt bản APK mới nhất được build kèm recaptcha_site_key & google-services.json."
+        val isAppCheckRelated = "app check" in base.lowercase() ||
+            "attestation" in base.lowercase() ||
+            "recaptcha" in base.lowercase() ||
+            (diagnostic != null && !diagnostic.isSuccess)
+        if (!isAppCheckRelated) {
+            return base
         }
-        return base
+
+        return buildString {
+            appendLine(base)
+            if (diagnostic?.errorDetail != null && diagnostic.errorDetail !in base) {
+                appendLine()
+                appendLine("Chi tiết App Check: ${diagnostic.errorDetail}")
+            }
+            appendLine()
+            append("Mode: ${providerMode.name}")
+            if (diagnostic != null) {
+                append(" • APK SHA-1: ${diagnostic.apkSha1}")
+                if (!diagnostic.sha1MatchesProject && diagnostic.apkSha1 != "Không xác định") {
+                    append(" (KHÁC SHA-1 dự án: ${diagnostic.expectedSha1})")
+                }
+            }
+            appendLine()
+            append(
+                "Nhấn biểu tượng Khiên bảo mật ở góc trên để kiểm tra chi tiết hoặc nhập Firebase App Check Debug Token cho máy này."
+            )
+        }
     }
 }
 
-class GeminiFileAssistantViewModel : ViewModel() {
+class GeminiFileAssistantViewModel(application: Application) : AndroidViewModel(application) {
 
     private val assistantSystemInstruction: Content by lazy {
         content {
@@ -213,6 +240,31 @@ class GeminiFileAssistantViewModel : ViewModel() {
     private val _folderInsightsState = MutableStateFlow<FolderInsightsUiState>(FolderInsightsUiState.Idle)
     val folderInsightsState: StateFlow<FolderInsightsUiState> = _folderInsightsState.asStateFlow()
 
+    private val _appCheckDiagnostics = MutableStateFlow<AppCheckDiagnosticResult?>(null)
+    val appCheckDiagnostics: StateFlow<AppCheckDiagnosticResult?> = _appCheckDiagnostics.asStateFlow()
+
+    private val _isRunningAppCheckTest = MutableStateFlow(false)
+    val isRunningAppCheckTest: StateFlow<Boolean> = _isRunningAppCheckTest.asStateFlow()
+
+    fun refreshAppCheckDiagnostics(forceRefresh: Boolean = true) {
+        viewModelScope.launch {
+            _isRunningAppCheckTest.value = true
+            _appCheckDiagnostics.value = runAppCheckSelfTest(getApplication(), forceRefresh = forceRefresh)
+            _isRunningAppCheckTest.value = false
+        }
+    }
+
+    fun applyManualDebugToken(token: String) {
+        if (saveManualDebugToken(getApplication(), token)) {
+            refreshAppCheckDiagnostics(forceRefresh = true)
+        }
+    }
+
+    fun switchToRecaptchaProvider() {
+        clearManualDebugTokenAndUseRecaptcha(getApplication())
+        refreshAppCheckDiagnostics(forceRefresh = true)
+    }
+
     fun attachFile(file: File?) {
         _attachedFile.value = file?.takeIf { it.exists() && it.isFile && it.canRead() }
     }
@@ -269,6 +321,18 @@ class GeminiFileAssistantViewModel : ViewModel() {
                 )
                 return@launch
             }
+            val appCheckDiag = runAppCheckSelfTest(getApplication(), forceRefresh = false)
+            _appCheckDiagnostics.value = appCheckDiag
+            if (!appCheckDiag.isSuccess) {
+                _uiState.value = GeminiUiState.Error(
+                    GeminiFailoverPolicy.formatUserFacingError(
+                        rawMessage = appCheckDiag.errorDetail ?: "Không thể lấy Firebase App Check token.",
+                        providerMode = appCheckDiag.providerMode,
+                        diagnostic = appCheckDiag
+                    )
+                )
+                return@launch
+            }
             try {
                 val requestContent = withContext(Dispatchers.IO) {
                     buildFileAwarePromptContent(effectivePrompt, file)
@@ -311,8 +375,19 @@ class GeminiFileAssistantViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Gemini chat generation failed", e)
+                val postDiag = if ("app check" in e.localizedMessage.orEmpty().lowercase()) {
+                    runAppCheckSelfTest(getApplication(), forceRefresh = true).also {
+                        _appCheckDiagnostics.value = it
+                    }
+                } else {
+                    _appCheckDiagnostics.value
+                }
                 _uiState.value = GeminiUiState.Error(
-                    GeminiFailoverPolicy.formatUserFacingError(e.localizedMessage, activeAppCheckProviderMode)
+                    GeminiFailoverPolicy.formatUserFacingError(
+                        rawMessage = e.localizedMessage,
+                        providerMode = activeAppCheckProviderMode,
+                        diagnostic = postDiag
+                    )
                 )
             }
         }
@@ -329,6 +404,18 @@ class GeminiFileAssistantViewModel : ViewModel() {
             if (runCatching { FirebaseApp.getInstance() }.isFailure) {
                 _folderInsightsState.value = FolderInsightsUiState.Error(
                     "Bản APK hiện tại chưa được đóng gói tệp google-services.json nên chưa thể kết nối Firebase AI Logic."
+                )
+                return@launch
+            }
+            val appCheckDiag = runAppCheckSelfTest(getApplication(), forceRefresh = false)
+            _appCheckDiagnostics.value = appCheckDiag
+            if (!appCheckDiag.isSuccess) {
+                _folderInsightsState.value = FolderInsightsUiState.Error(
+                    GeminiFailoverPolicy.formatUserFacingError(
+                        rawMessage = appCheckDiag.errorDetail ?: "Không thể lấy Firebase App Check token.",
+                        providerMode = appCheckDiag.providerMode,
+                        diagnostic = appCheckDiag
+                    )
                 )
                 return@launch
             }
@@ -390,10 +477,18 @@ class GeminiFileAssistantViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to generate or parse folder insights JSON", e)
+                val postDiag = if ("app check" in e.localizedMessage.orEmpty().lowercase()) {
+                    runAppCheckSelfTest(getApplication(), forceRefresh = true).also {
+                        _appCheckDiagnostics.value = it
+                    }
+                } else {
+                    _appCheckDiagnostics.value
+                }
                 _folderInsightsState.value = FolderInsightsUiState.Error(
                     GeminiFailoverPolicy.formatUserFacingError(
-                        e.localizedMessage ?: "Không thể phân tích thư mục bằng Gemini AI.",
-                        activeAppCheckProviderMode
+                        rawMessage = e.localizedMessage ?: "Không thể phân tích thư mục bằng Gemini AI.",
+                        providerMode = activeAppCheckProviderMode,
+                        diagnostic = postDiag
                     )
                 )
             }

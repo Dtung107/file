@@ -6,9 +6,13 @@ import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.example.filemanager.ai.AppCheckProviderMode
 import com.example.filemanager.ai.activeAppCheckProviderMode
+import com.example.filemanager.ai.clearManualDebugTokenAndUseRecaptcha
 import com.example.filemanager.ai.configureAppCheck
+import com.example.filemanager.ai.getSavedManualDebugToken
+import com.example.filemanager.ai.saveManualDebugToken
 import com.google.firebase.FirebaseApp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,5 +66,24 @@ class AppCheckInitializerTest {
         // Subsequent window/activity launch without the intent extra stays on debug intent mode.
         configureAppCheck(context, null)
         assertEquals(AppCheckProviderMode.DEBUG_INTENT_TOKEN, activeAppCheckProviderMode)
+    }
+
+    @Test
+    fun `manual debug token persists synchronously and can switch back to reCAPTCHA Enterprise`() {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        assertTrue(saveManualDebugToken(context, "manual-uuid-token-456"))
+        assertEquals("manual-uuid-token-456", getSavedManualDebugToken(context))
+        assertEquals(AppCheckProviderMode.DEBUG_MANUAL_TOKEN, activeAppCheckProviderMode)
+
+        // Re-initializing without intent extra respects the saved manual debug token
+        configureAppCheck(context, null)
+        assertEquals(AppCheckProviderMode.DEBUG_MANUAL_TOKEN, activeAppCheckProviderMode)
+
+        // Switching back clears manual token and restores reCAPTCHA Enterprise
+        assertTrue(clearManualDebugTokenAndUseRecaptcha(context))
+        assertEquals("", getSavedManualDebugToken(context))
+        assertEquals(AppCheckProviderMode.RECAPTCHA_ENTERPRISE, activeAppCheckProviderMode)
     }
 }
