@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.filemanager.ai.AppCheckProviderMode
 import com.example.filemanager.ai.GeminiFailoverPolicy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,5 +25,15 @@ class GeminiFailoverPolicyTest {
         assertFalse(GeminiFailoverPolicy.isTransientServerMessage("App Check token validation failed (503)"))
         assertFalse(GeminiFailoverPolicy.isTransientServerMessage(""))
         assertFalse(GeminiFailoverPolicy.isTransientServerMessage(null))
+    }
+
+    @Test
+    fun `app check failure preserves authentic server message and appends provider diagnostics`() {
+        val formatted = GeminiFailoverPolicy.formatUserFacingError(
+            "Firebase App Check token is invalid.",
+            AppCheckProviderMode.RECAPTCHA_ENTERPRISE
+        )
+        assertTrue(formatted.contains("Firebase App Check token is invalid."))
+        assertTrue(formatted.contains("RECAPTCHA_ENTERPRISE"))
     }
 }

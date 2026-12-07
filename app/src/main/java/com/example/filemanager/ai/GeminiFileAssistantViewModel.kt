@@ -108,6 +108,16 @@ internal object GeminiFailoverPolicy {
         return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
             TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
     }
+
+    fun formatUserFacingError(rawMessage: String?, providerMode: AppCheckProviderMode): String {
+        val base = rawMessage?.takeIf { it.isNotBlank() }
+            ?: "Không thể kết nối Gemini AI. Kiểm tra mạng hoặc cấu hình App Check."
+        if ("app check" in base.lowercase()) {
+            return "$base\n\nGợi ý khắc phục (Mode: ${providerMode.name}): " +
+                "Kiểm tra kết nối mạng, ngày/giờ hệ thống chính xác, và cài đặt bản APK mới nhất được build kèm recaptcha_site_key & google-services.json."
+        }
+        return base
+    }
 }
 
 class GeminiFileAssistantViewModel : ViewModel() {
@@ -302,7 +312,7 @@ class GeminiFileAssistantViewModel : ViewModel() {
             } catch (e: Exception) {
                 Log.e(TAG, "Gemini chat generation failed", e)
                 _uiState.value = GeminiUiState.Error(
-                    e.localizedMessage ?: "Không thể kết nối Gemini AI. Kiểm tra mạng hoặc cấu hình App Check."
+                    GeminiFailoverPolicy.formatUserFacingError(e.localizedMessage, activeAppCheckProviderMode)
                 )
             }
         }
@@ -381,7 +391,10 @@ class GeminiFileAssistantViewModel : ViewModel() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to generate or parse folder insights JSON", e)
                 _folderInsightsState.value = FolderInsightsUiState.Error(
-                    e.localizedMessage ?: "Không thể phân tích thư mục bằng Gemini AI."
+                    GeminiFailoverPolicy.formatUserFacingError(
+                        e.localizedMessage ?: "Không thể phân tích thư mục bằng Gemini AI.",
+                        activeAppCheckProviderMode
+                    )
                 )
             }
         }
