@@ -81,6 +81,9 @@ fun GoogleAccountPortalCard(
     compact: Boolean = false
 ) {
     val context = LocalContext.current
+    LaunchedEffect(context) {
+        GoogleAuthManager.ensureInitialized(context)
+    }
     val authState by GoogleAuthManager.authState.collectAsState()
 
     val currentProfile = when (val s = authState) {
