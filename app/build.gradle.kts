@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.dt.filemanagerpro.v2"
+    applicationId = "com.aistudio.filemanagerpro.flmprov2"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
