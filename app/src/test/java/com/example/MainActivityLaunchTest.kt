@@ -1,12 +1,13 @@
 package com.example
 
+import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import com.example.filemanager.ai.configureAppCheck
+import com.example.filemanager.extensions.GoogleAuthManager
+import com.google.firebase.FirebaseApp
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
@@ -23,32 +24,26 @@ class MainActivityLaunchTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun mainActivity_releaseHome_showsCleanNavigation_andHidesRemovedFeatures() {
+    fun mainActivity_rendersHomeScreen_andSurvivesUninitializedFirebase() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+
+        // Verify HomeScreen renders top interactive controls cleanly
         composeRule.onNodeWithTag("home_orientation_toggle_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_settings_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_internal_storage_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("google_sign_in_button").assertIsDisplayed()
+        assertNotNull(GoogleAuthManager.authState.value)
 
-        // Bottom bar keeps only Trang chu and Tep
-        composeRule.onNodeWithTag("bottom_nav_home").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_nav_files").assertIsDisplayed()
-
-        // Removed dev/AI/auth features must not appear
-        composeRule.onNodeWithText("Công cụ").assertDoesNotExist()
-        composeRule.onNodeWithText("Mã nguồn").assertDoesNotExist()
-        composeRule.onNodeWithText("Đăng nhập Google").assertDoesNotExist()
-        composeRule.onNodeWithText("Đẩy lên GitHub & Tạo .APK").assertDoesNotExist()
-        composeRule.onNodeWithText("Trợ lý AI Gemini").assertDoesNotExist()
-
-        // Scroll LazyColumn to Analyzer card and verify it opens cleanly without Gemini
-        composeRule.onNodeWithTag("home_lazy_column")
-            .performScrollToNode(hasTestTag("home_storage_analyzer_card"))
-        composeRule.onNodeWithTag("home_storage_analyzer_card")
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.onNodeWithText("Phân tích bộ nhớ").assertIsDisplayed()
-        composeRule.onNodeWithText("Trợ lý AI Gemini").assertDoesNotExist()
+        // Delete any default FirebaseApp and re-launch a fresh MainActivity instance
+        // to simulate an APK built in CI without google-services.json.
+        FirebaseApp.getApps(context).toList().forEach { app ->
+            runCatching { app.delete() }
+        }
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         assertNotNull(controller.get())
+
+        configureAppCheck(context, null)
+        GoogleAuthManager.ensureInitialized(context)
+        GoogleAuthManager.signInWithGoogle(context)
+        GoogleAuthManager.dismissError()
     }
 }

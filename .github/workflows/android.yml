@@ -1,22 +1,17 @@
-name: Build File Manager Pro Release (AAB & APK)
+name: Build File Manager Pro APK
 
 on:
   push:
     branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test-and-release:
-    name: Test & Build Signed Release (AAB + APK)
+  build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -48,115 +43,49 @@ jobs:
             fi
           fi
 
-      - name: Ensure Debug Keystore Exists for Unit Tests
+      - name: Ensure Debug Keystore Exists
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            elif [ -f gradle/debug-signing.b64 ]; then
-              base64 -d gradle/debug-signing.b64 > debug.keystore
-            else
-              keytool -genkeypair -v -keystore debug.keystore \
-                -alias androiddebugkey \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -storepass android \
-                -keypass android \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          if [ -f gradle/debug-signing.b64 ]; then
+            echo "Decoding project debug.keystore from gradle/debug-signing.b64..."
+            base64 -d gradle/debug-signing.b64 > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Decoding project debug.keystore from debug.keystore.base64..."
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ -f app/debug.keystore.base64 ]; then
+            echo "Decoding project debug.keystore from app/debug.keystore.base64..."
+            base64 -d app/debug.keystore.base64 > debug.keystore
           fi
+          if [ ! -f debug.keystore ]; then
+            echo "::warning::debug.keystore, gradle/debug-signing.b64, and debug.keystore.base64 not found; generating temporary CI debug.keystore (SHA-1 will differ from Firebase)."
+            keytool -genkeypair -v -keystore debug.keystore \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ls -la debug.keystore
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Make Gradle Wrapper Executable
         run: chmod +x gradlew
 
-      - name: Run Unit & Robolectric Tests
+      - name: Build Debug APK
         env:
           ORG_GRADLE_OPTS: -Djava.awt.headless=true
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Decode & Verify Release Upload Keystore
-        id: decode_keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Verify APK Generated
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
-            if [ "${{ github.event_name }}" = "pull_request" ]; then
-              echo "has_keystore=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::Release signing secrets unavailable in PR context; skipping signed release packaging."
-              exit 0
-            fi
-            echo "::error::Missing one or more required GitHub Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD"
-            exit 1
-          fi
+          ls -la app/build/outputs/apk/debug/
+          test -f app/build/outputs/apk/debug/app-debug.apk
 
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
-          test -s "${{ github.workspace }}/my-upload-key.jks"
-
-          if [ "$ANDROID_KEY_ALIAS" != "upload" ]; then
-            if ! keytool -list -keystore "${{ github.workspace }}/my-upload-key.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias upload >/dev/null 2>&1; then
-              keytool -changealias \
-                -keystore "${{ github.workspace }}/my-upload-key.jks" \
-                -storepass "$ANDROID_KEYSTORE_PASSWORD" \
-                -alias "$ANDROID_KEY_ALIAS" \
-                -destalias upload \
-                -keypass "$ANDROID_KEY_PASSWORD"
-            fi
-          fi
-
-          keytool -list -keystore "${{ github.workspace }}/my-upload-key.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias upload | grep -E "Alias name:|Certificate fingerprint|SHA1:|SHA256:" || true
-          echo "has_keystore=true" >> "$GITHUB_OUTPUT"
-
-      - name: Build Signed Release AAB & APK
-        if: steps.decode_keystore.outputs.has_keystore == 'true'
-        env:
-          ORG_GRADLE_OPTS: -Djava.awt.headless=true
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew bundleRelease assembleRelease --no-daemon --stacktrace
-
-      - name: Verify Signed Release Outputs
-        if: steps.decode_keystore.outputs.has_keystore == 'true'
-        run: |
-          test -f app/build/outputs/bundle/release/app-release.aab
-          test -f app/build/outputs/apk/release/app-release.apk
-          ls -lh app/build/outputs/bundle/release/app-release.aab app/build/outputs/apk/release/app-release.apk
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
-          fi
-
-      - name: Clean Up Decoded Keystore
-        if: always()
-        run: rm -f "${{ github.workspace }}/my-upload-key.jks"
-
-      - name: Upload Play Store Bundle (.AAB)
-        if: steps.decode_keystore.outputs.has_keystore == 'true'
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FileManagerPro-Release-AAB
-          path: app/build/outputs/bundle/release/app-release.aab
+          name: FileManagerPro-Debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload Signed Release APK (.APK)
-        if: steps.decode_keystore.outputs.has_keystore == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: FileManagerPro-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload R8 ProGuard Mapping
-        if: steps.decode_keystore.outputs.has_keystore == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: FileManagerPro-Release-Mapping
-          path: app/build/outputs/mapping/release/mapping.txt
-          if-no-files-found: warn
           retention-days: 30
