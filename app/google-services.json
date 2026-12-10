@@ -22,54 +22,6 @@
           }
         },
         {
-          "client_id": "574854556615-bcqd6pvleiln2ervvjn7hrn6eo7s06fl.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.filemanagerpro.flmpro",
-            "certificate_hash": "c99ef1ffdbc6f5df1e4e7b5639cce5c608990bdf"
-          }
-        },
-        {
-          "client_id": "574854556615-d5gdrhrbun8idola6cr2342n9bq1kc23.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.filemanagerpro.flmpro",
-            "certificate_hash": "4efe66552b3b88fb8e2db6429d553e92a7de6f09"
-          }
-        },
-        {
-          "client_id": "574854556615-f7hv8589fmli018tot2v3obqtfbvo5hk.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.filemanagerpro.flmpro",
-            "certificate_hash": "ac5b4210fa579763c1fd1d68ae8418ecc5c8877e"
-          }
-        },
-        {
-          "client_id": "574854556615-ijmchfgl9sensb1qdkv9gg154bk1iie1.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.filemanagerpro.flmpro",
-            "certificate_hash": "49f233295a2de41433434aefa0c3a9398f778cfb"
-          }
-        },
-        {
-          "client_id": "574854556615-njahca3r25f23fiaa8qnhcj2v1t8rfol.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.filemanagerpro.flmpro",
-            "certificate_hash": "f7d030239b94741c329846718238cd95bd0d7cc0"
-          }
-        },
-        {
-          "client_id": "574854556615-u6o2krc9i7vgbulsutta2bfujprf3g20.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.aistudio.filemanagerpro.flmpro",
-            "certificate_hash": "4261975475e128f659ff32f0664c0a56905bea77"
-          }
-        },
-        {
           "client_id": "574854556615-00g43559uul20819a4fsa1g6dm0j3f2k.apps.googleusercontent.com",
           "client_type": 3
         }
