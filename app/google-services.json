@@ -12,6 +12,13 @@
           "package_name": "com.aistudio.filemanagerpro.flmpro"
         }
       },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:574854556615:android:7265869f9a0073dd8187e2",
+        "android_client_info": {
+          "package_name": "com.aistudio.filemanagerpro.flmpro.v2"
+        }
+      },
       "oauth_client": [
         {
           "client_id": "574854556615-a62cfovatl88jedl6t71hef4d2t6gsk3.apps.googleusercontent.com",
