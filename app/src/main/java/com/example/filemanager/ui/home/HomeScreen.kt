@@ -34,18 +34,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.filemanager.ai.GeminiAssistantDialog
-import com.example.filemanager.ai.GeminiHomeFeatureCard
 import com.example.filemanager.model.FileItem
+import com.example.filemanager.model.FileType
 import com.example.filemanager.quickshare.QuickShareDialog
 import com.example.filemanager.quickshare.QuickShareEngine
 import com.example.filemanager.quickshare.QuickShareHomeCard
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
-import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
-import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
-import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
 import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
@@ -57,6 +53,7 @@ private data class HomeCategory(
     val subtitle: String,
     val icon: ImageVector,
     val iconColor: Color,
+    val testTag: String = "",
     val onClick: () -> Unit
 )
 
@@ -65,18 +62,14 @@ private data class HomeCategory(
 fun HomeScreen(
     viewModel: MainViewModel,
     onNavigateToFiles: (File) -> Unit,
-    onNavigateToSourcePackage: () -> Unit = {},
+    onNavigateToAnalyzer: () -> Unit = {},
     onNavigateToSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val storageVolumes by viewModel.storageVolumes.collectAsState()
-    val currentDirectory by viewModel.currentDirectory.collectAsState()
-    val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
     val quickShareState by QuickShareEngine.state.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
-    var showGitHubDialog by remember { mutableStateOf(false) }
     var showQuickShareDialog by remember { mutableStateOf(false) }
-    var showGeminiDialog by remember { mutableStateOf(false) }
 
     val storagePermissionState = rememberStoragePermissionState(
         onPermissionChanged = { viewModel.refreshStoragePermission() },
@@ -95,8 +88,13 @@ fun HomeScreen(
     val internalDir = remember {
         runCatching { Environment.getExternalStorageDirectory() }.getOrElse { context.filesDir }
     }
+    val downloadsDir = remember {
+        runCatching {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()?.takeIf { it.exists() && it.canRead() } ?: internalDir
+    }
 
-    val categories = remember(storageVolumes) {
+    val storageCategories = remember(storageVolumes) {
         val primary = storageVolumes.find { it.isPrimary }
         val internalSubtitle = if (primary != null && primary.totalBytes > 0L) {
             "Trống ${FileItem.formatBytes(primary.freeBytes)} / ${FileItem.formatBytes(primary.totalBytes)}"
@@ -110,15 +108,38 @@ fun HomeScreen(
             "Thẻ nhớ / SAF"
         }
         listOf(
-            HomeCategory("Bộ nhớ trong", internalSubtitle, Icons.Default.PhoneAndroid, GoldAccent) {
+            HomeCategory("Bộ nhớ trong", internalSubtitle, Icons.Default.PhoneAndroid, GoldAccent, "home_internal_storage_card") {
                 viewModel.openStorageRoot(internalDir)
             },
-            HomeCategory("Thẻ nhớ SD", sdSubtitle, Icons.Default.SdCard, CyanAccent) {
+            HomeCategory("Thẻ nhớ SD", sdSubtitle, Icons.Default.SdCard, CyanAccent, "home_sd_storage_card") {
                 if (sd != null) {
                     viewModel.openStorageRoot(File(sd.path))
                 } else {
                     safLauncher.launch(null)
                 }
+            }
+        )
+    }
+
+    val quickFileCategories = remember(downloadsDir) {
+        listOf(
+            HomeCategory("Tải xuống", "Thư mục Download", Icons.Default.Download, ElectricBlue, "home_cat_downloads") {
+                viewModel.openStorageRoot(downloadsDir)
+            },
+            HomeCategory("Tệp APK", "Gói cài đặt Android", Icons.Default.Android, ColorSuccessGreen, "home_cat_apk") {
+                viewModel.loadCategoryFiles(FileType.APK, "Tệp APK")
+            },
+            HomeCategory("File nén", "ZIP, 7Z, RAR, TAR", Icons.Default.FolderZip, GoldAccent, "home_cat_archives") {
+                viewModel.loadCategoryFiles(FileType.ARCHIVE, "File nén")
+            },
+            HomeCategory("Tài liệu", "PDF, Office, Văn bản", Icons.Default.Description, CyanAccent, "home_cat_docs") {
+                viewModel.loadCategoryFiles(FileType.DOCUMENT, "Tài liệu")
+            },
+            HomeCategory("Dữ liệu Game", "OBB, PAK, UnityFS", Icons.Default.SportsEsports, VioletGlow, "home_cat_gamedata") {
+                viewModel.loadCategoryFiles(FileType.GAME_DATA, "Dữ liệu Game")
+            },
+            HomeCategory("Database", "SQLite, DB cục bộ", Icons.Default.Storage, ColorWarningAmber, "home_cat_db") {
+                viewModel.loadCategoryFiles(FileType.DATABASE, "Database")
             }
         )
     }
@@ -206,6 +227,7 @@ fun HomeScreen(
                                 icon = Icons.Default.Settings,
                                 contentDescription = "Cài đặt",
                                 tint = GoldAccent,
+                                modifier = Modifier.testTag("home_settings_button"),
                                 onClick = onNavigateToSettings
                             )
                         }
@@ -281,30 +303,6 @@ fun HomeScreen(
                     }
                 }
 
-                val googleTabSection: @Composable () -> Unit = {
-                    GoogleAccountPortalCard(compact = true)
-                }
-
-                val githubTabSection: @Composable () -> Unit = {
-                    GitHubExtensionSummaryCard(
-                        gitHubState = gitHubState,
-                        onOpenSettingsAndPushDialog = { showGitHubDialog = true }
-                    )
-                }
-
-                val sourcePackageTabSection: @Composable () -> Unit = {
-                    PremiumFeatureCard(
-                        title = "Tải về mã nguồn cập nhật (.ZIP)",
-                        subtitle = "Đóng gói đầy đủ tệp cập nhật & đẩy 1-chạm lên GitHub",
-                        icon = Icons.Default.Inventory2,
-                        accentColor = CyanGlow,
-                        badgeText = "MỚI",
-                        modifier = Modifier.testTag("home_source_package_card")
-                    ) {
-                        onNavigateToSourcePackage()
-                    }
-                }
-
                 val storageTabsSection: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumSectionHeader(
@@ -316,17 +314,17 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CategoryRowCard(
-                                category = categories[0],
+                                category = storageCategories[0],
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("home_internal_storage_card")
+                                    .testTag(storageCategories[0].testTag)
                             )
-                            if (categories.size > 1) {
+                            if (storageCategories.size > 1) {
                                 CategoryRowCard(
-                                    category = categories[1],
+                                    category = storageCategories[1],
                                     modifier = Modifier
                                         .weight(1f)
-                                        .testTag("home_sd_storage_card")
+                                        .testTag(storageCategories[1].testTag)
                                 )
                             } else {
                                 Spacer(modifier = Modifier.weight(1f))
@@ -335,10 +333,37 @@ fun HomeScreen(
                     }
                 }
 
+                val quickCategoriesSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumSectionHeader(
+                            title = "DANH MỤC TỆP NHANH",
+                            accentColor = ElectricBlue
+                        )
+                        quickFileCategories.chunked(2).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowItems.forEach { cat ->
+                                    CategoryRowCard(
+                                        category = cat,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag(cat.testTag)
+                                    )
+                                }
+                                if (rowItems.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val quickShareTabSection: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumSectionHeader(
-                            title = "TIỆN ÍCH MỞ RỘNG • CHIA SẺ ĐA NỀN TẢNG",
+                            title = "CHIA SẺ TỆP ĐA NỀN TẢNG",
                             accentColor = CyanGlow
                         )
                         QuickShareHomeCard(
@@ -355,15 +380,22 @@ fun HomeScreen(
                     }
                 }
 
-                val geminiAiTabSection: @Composable () -> Unit = {
+                val storageAnalyzerSection: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumSectionHeader(
-                            title = "TRỢ LÝ AI • GEMINI FILE ASSISTANT",
-                            accentColor = CyanGlow
+                            title = "QUẢN LÝ BỘ NHỚ & CHẨN ĐOÁN",
+                            accentColor = VioletGlow
                         )
-                        GeminiHomeFeatureCard(
-                            onClick = { showGeminiDialog = true }
-                        )
+                        PremiumFeatureCard(
+                            title = "Phân tích bộ nhớ & Tìm tệp trùng",
+                            subtitle = "Thống kê dung lượng, quét tệp trùng SHA-256, APK, SQLite, Hex",
+                            icon = Icons.Default.PieChart,
+                            accentColor = VioletGlow,
+                            badgeText = "OFFLINE",
+                            modifier = Modifier.testTag("home_storage_analyzer_card")
+                        ) {
+                            onNavigateToAnalyzer()
+                        }
                     }
                 }
 
@@ -384,8 +416,8 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             permissionBanner()
-                            googleTabSection()
-                            githubTabSection()
+                            storageTabsSection()
+                            storageAnalyzerSection()
                         }
                         Column(
                             modifier = Modifier
@@ -395,10 +427,8 @@ fun HomeScreen(
                                 .padding(top = 12.dp, bottom = 100.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            sourcePackageTabSection()
-                            storageTabsSection()
                             quickShareTabSection()
-                            geminiAiTabSection()
+                            quickCategoriesSection()
                             Spacer(modifier = Modifier.height(64.dp))
                         }
                     }
@@ -406,38 +436,23 @@ fun HomeScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = 14.dp)
+                            .testTag("home_lazy_column"),
                         contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (!hasPermission) {
                             item { permissionBanner() }
                         }
-                        // 1. Cổng đăng nhập tài khoản Google (tinh gọn)
-                        item { googleTabSection() }
-                        // 2. Đẩy lên GitHub tạo APK
-                        item { githubTabSection() }
-                        // 3. Tải về mã nguồn cập nhật
-                        item { sourcePackageTabSection() }
-                        // 4. Bộ nhớ trong & Thẻ nhớ SD
                         item { storageTabsSection() }
-                        // 5. Tiện ích mở rộng: Chia sẻ nhanh đa nền tảng
                         item { quickShareTabSection() }
-                        // 6. Trợ lý AI Gemini
-                        item { geminiAiTabSection() }
+                        item { quickCategoriesSection() }
+                        item { storageAnalyzerSection() }
                         item { Spacer(modifier = Modifier.height(56.dp)) }
                     }
                 }
             }
         }
-    }
-
-    if (showGitHubDialog) {
-        GitHubEnvSettingsDialog(
-            pushManager = viewModel.gitHubPushManager,
-            defaultDirectory = currentDirectory,
-            onDismiss = { showGitHubDialog = false }
-        )
     }
 
     if (showQuickShareDialog) {
@@ -447,13 +462,6 @@ fun HomeScreen(
                 file.parentFile?.let { onNavigateToFiles(it) }
                 showQuickShareDialog = false
             }
-        )
-    }
-
-    if (showGeminiDialog) {
-        GeminiAssistantDialog(
-            currentDirectory = currentDirectory,
-            onDismiss = { showGeminiDialog = false }
         )
     }
 }

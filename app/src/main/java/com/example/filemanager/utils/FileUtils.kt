@@ -160,6 +160,18 @@ object FileUtils {
         }
     }
 
+    fun openExternalUrl(context: Context, url: String): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun shareFile(context: Context, file: File): Boolean {
         return try {
             val uri = FileProvider.getUriForFile(

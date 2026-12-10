@@ -9,8 +9,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.filemanager.archive.ArchiveCompressionConfig
 import com.example.filemanager.archive.ArchiveManager
 import com.example.filemanager.archive.ArchivePasswordRequiredException
-import com.example.filemanager.extensions.GitHubApkPushManager
-import com.example.filemanager.extensions.PrefsGitHubTokenStorage
 import com.example.filemanager.model.*
 import com.example.filemanager.utils.CrossWindowTransferBus
 import com.example.filemanager.utils.CrossWindowTransferEvent
@@ -36,7 +34,6 @@ sealed class ScreenDestination {
     data object Files : ScreenDestination()
     data object GameData : ScreenDestination()
     data object Analyzer : ScreenDestination()
-    data object SourcePackage : ScreenDestination()
     data object Settings : ScreenDestination()
     data class TextViewer(val file: File) : ScreenDestination()
     data class ApkInspector(val file: File) : ScreenDestination()
@@ -60,8 +57,6 @@ enum class AppOrientationMode(val label: String) {
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("file_manager_pro_prefs", Context.MODE_PRIVATE)
-
-    val gitHubPushManager = GitHubApkPushManager(PrefsGitHubTokenStorage(application))
 
     private val _startInFilesByDefault = MutableStateFlow(prefs.getBoolean("start_in_files_by_default", false))
     val startInFilesByDefault: StateFlow<Boolean> = _startInFilesByDefault.asStateFlow()
@@ -183,6 +178,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
 
     init {
+        runCatching {
+            application.deleteSharedPreferences("file_manager_github_ext_prefs")
+            application.deleteSharedPreferences("firebase_app_check_manual_prefs")
+        }
         if (_currentScreen.value is ScreenDestination.Files) {
             _navigationHistory.add(ScreenDestination.Home)
         }

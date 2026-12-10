@@ -21,13 +21,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
-import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
-import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
-import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
-import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
 import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
@@ -37,17 +34,13 @@ import com.example.ui.theme.*
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    onBack: () -> Unit,
-    onNavigateToSourcePackage: () -> Unit = {}
+    onBack: () -> Unit
 ) {
     val showHidden by viewModel.showHiddenFiles.collectAsState()
     val isGridView by viewModel.isGridView.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
-    val currentDirectory by viewModel.currentDirectory.collectAsState()
     val startInFilesByDefault by viewModel.startInFilesByDefault.collectAsState()
     val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
-    val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
-    var showGitHubDialog by remember { mutableStateOf(false) }
 
     val storagePermissionState = rememberStoragePermissionState(
         onPermissionChanged = { viewModel.refreshStoragePermission() },
@@ -90,40 +83,6 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Extensions: Google Account & GitHub Token / APK Build
-                item {
-                    PremiumSectionHeader(
-                        title = "TIỆN ÍCH MỞ RỘNG (GOOGLE & GITHUB APK)",
-                        accentColor = VioletGlow
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GoogleAccountPortalCard()
-                        GitHubExtensionSummaryCard(
-                            gitHubState = gitHubState,
-                            onOpenSettingsAndPushDialog = { showGitHubDialog = true }
-                        )
-                    }
-                }
-
-                // Updated Source Code Export Shortcut
-                item {
-                    PremiumSectionHeader(
-                        title = "MÃ NGUỒN CẬP NHẬT",
-                        accentColor = CyanAccent
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PremiumFeatureCard(
-                        title = "Tải về gói mã nguồn cập nhật (.ZIP)",
-                        subtitle = "Lưu gói mã nguồn dự án hoàn chỉnh hoặc đẩy lên GitHub",
-                        icon = Icons.Default.Inventory2,
-                        accentColor = CyanGlow,
-                        badgeText = "ZIP"
-                    ) {
-                        onNavigateToSourcePackage()
-                    }
-                }
-
                 // Display Settings
                 item {
                     PremiumSectionHeader(
@@ -392,31 +351,27 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text("FILE MANAGER PRO", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 16.sp)
-                                    Text("Phiên bản 1.0.0 • Dark Premium Edition", color = GoldAccent, fontSize = 12.sp)
+                                    Text(
+                                        text = "Phiên bản ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • Bản phát hành chính thức",
+                                        color = GoldAccent,
+                                        fontSize = 12.sp
+                                    )
                                 }
                             }
 
                             HorizontalDivider(color = CharcoalDivider, modifier = Modifier.padding(vertical = 4.dp))
 
-                            Text("• Giao diện: Dark Premium Obsidian M3 (Cyan / Vàng / Tím)", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Quản lý bộ nhớ: Bộ nhớ trong, Thẻ nhớ SD, SAF / USB OTG, Dual Window", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Chia sẻ nhanh đa nền tảng: Truyền tệp Wi-Fi LAN, mã QR và Web Share", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Nén & Giải nén: ZIP, 7Z, TAR, GZ, BZ2, XZ, ZSTD hỗ trợ mật khẩu", color = TextSecondary, fontSize = 12.sp)
                             Text("• Phân tích APK: Manifest, CPU ABIs, DEX, Quyền, Chữ ký số", color = TextSecondary, fontSize = 12.sp)
-                            Text("• SQLite Viewer: Phân trang lớn, console SQL SELECT chỉ đọc, xuất CSV/JSON", color = TextSecondary, fontSize = 12.sp)
-                            Text("• Hex Editor: Đọc chunked streaming, tìm kiếm hex/text, nhảy offset", color = TextSecondary, fontSize = 12.sp)
-                            Text("• Game Data: Nhận diện UnityFS, Unreal PAK, Dalvik DEX, Entropy mã hóa", color = TextSecondary, fontSize = 12.sp)
-                            Text("• Tự động build: Tích hợp sẵn GitHub Actions CI/CD (.github/workflows/android.yml)", color = TextSecondary, fontSize = 12.sp)
-                            Text("• An toàn: Hoạt động 100% offline, không gửi dữ liệu ra máy chủ", color = TextSecondary, fontSize = 12.sp)
+                            Text("• SQLite & Hex Editor: Phân trang lớn, truy vấn SELECT, sửa nhị phân từng byte", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Game Data: Nhận diện UnityFS, Unreal PAK, Dalvik DEX, Entropy", color = TextSecondary, fontSize = 12.sp)
+                            Text("• An toàn & Riêng tư: Hoạt động hoàn toàn nội bộ, không thu thập dữ liệu hay khóa API", color = TextSecondary, fontSize = 12.sp)
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showGitHubDialog) {
-        GitHubEnvSettingsDialog(
-            pushManager = viewModel.gitHubPushManager,
-            defaultDirectory = currentDirectory,
-            onDismiss = { showGitHubDialog = false }
-        )
     }
 }
