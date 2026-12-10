@@ -69,8 +69,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _defaultStartupFolderPath = MutableStateFlow<String?>(prefs.getString("default_startup_folder_path", null))
     val defaultStartupFolderPath: StateFlow<String?> = _defaultStartupFolderPath.asStateFlow()
 
+    private fun safeExternalStorageRoot(): File {
+        return runCatching { Environment.getExternalStorageDirectory() }
+            .getOrNull()
+            ?: getApplication<Application>().filesDir
+    }
+
+    private fun safeDownloadsDir(): File {
+        val downloads = runCatching {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()
+        return downloads?.takeIf { it.exists() && it.canRead() } ?: safeExternalStorageRoot()
+    }
+
     private fun resolveInitialStartupDirectory(): File {
-        val defaultRoot = Environment.getExternalStorageDirectory()
+        val defaultRoot = safeExternalStorageRoot()
         if (!prefs.getBoolean("start_in_files_by_default", false)) return defaultRoot
         val savedPath = prefs.getString("default_startup_folder_path", null)
         return savedPath?.let { File(it) }?.takeIf { it.exists() && it.isDirectory && it.canRead() } ?: defaultRoot
@@ -107,10 +120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _dualPaneSplit = MutableStateFlow(DualPaneSplit.VERTICAL)
     val dualPaneSplit: StateFlow<DualPaneSplit> = _dualPaneSplit.asStateFlow()
 
-    private val _secondaryDirectory = MutableStateFlow<File>(
-        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            ?.takeIf { it.exists() && it.canRead() } ?: Environment.getExternalStorageDirectory()
-    )
+    private val _secondaryDirectory = MutableStateFlow<File>(safeDownloadsDir())
     val secondaryDirectory: StateFlow<File> = _secondaryDirectory.asStateFlow()
 
     private val _secondaryFileItems = MutableStateFlow<List<FileItem>>(emptyList())
@@ -314,7 +324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // If backstack is empty, check if current directory is a child of root storage
             val parent = _currentDirectory.value.parentFile
-            val internalRoot = Environment.getExternalStorageDirectory()
+            val internalRoot = safeExternalStorageRoot()
             if (parent != null && parent.canRead() && _currentDirectory.value.absolutePath != internalRoot.absolutePath) {
                 loadDirectory(parent, preserveSelection = _isMultiSelectMode.value)
                 return true
@@ -349,7 +359,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_activeCategoryTitle.value != null) return true
             if (_directoryBackStack.isNotEmpty()) return true
             val parent = _currentDirectory.value.parentFile
-            val internalRoot = Environment.getExternalStorageDirectory()
+            val internalRoot = safeExternalStorageRoot()
             if (parent != null && parent.canRead() && _currentDirectory.value.absolutePath != internalRoot.absolutePath) return true
             return _navigationHistory.isNotEmpty()
         }

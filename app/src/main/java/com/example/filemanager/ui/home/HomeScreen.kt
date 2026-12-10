@@ -34,6 +34,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.filemanager.ai.GeminiAssistantDialog
+import com.example.filemanager.ai.GeminiHomeFeatureCard
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.quickshare.QuickShareDialog
 import com.example.filemanager.quickshare.QuickShareEngine
@@ -74,6 +76,7 @@ fun HomeScreen(
     val orientationMode by viewModel.orientationMode.collectAsState()
     var showGitHubDialog by remember { mutableStateOf(false) }
     var showQuickShareDialog by remember { mutableStateOf(false) }
+    var showGeminiDialog by remember { mutableStateOf(false) }
 
     val storagePermissionState = rememberStoragePermissionState(
         onPermissionChanged = { viewModel.refreshStoragePermission() },
@@ -89,7 +92,9 @@ fun HomeScreen(
         }
     }
 
-    val internalDir = remember { Environment.getExternalStorageDirectory() }
+    val internalDir = remember {
+        runCatching { Environment.getExternalStorageDirectory() }.getOrElse { context.filesDir }
+    }
 
     val categories = remember(storageVolumes) {
         val primary = storageVolumes.find { it.isPrimary }
@@ -350,6 +355,18 @@ fun HomeScreen(
                     }
                 }
 
+                val geminiAiTabSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumSectionHeader(
+                            title = "TRỢ LÝ AI • GEMINI FILE ASSISTANT",
+                            accentColor = CyanGlow
+                        )
+                        GeminiHomeFeatureCard(
+                            onClick = { showGeminiDialog = true }
+                        )
+                    }
+                }
+
                 if (isLandscape) {
                     Row(
                         modifier = Modifier
@@ -381,6 +398,7 @@ fun HomeScreen(
                             sourcePackageTabSection()
                             storageTabsSection()
                             quickShareTabSection()
+                            geminiAiTabSection()
                             Spacer(modifier = Modifier.height(64.dp))
                         }
                     }
@@ -405,6 +423,8 @@ fun HomeScreen(
                         item { storageTabsSection() }
                         // 5. Tiện ích mở rộng: Chia sẻ nhanh đa nền tảng
                         item { quickShareTabSection() }
+                        // 6. Trợ lý AI Gemini
+                        item { geminiAiTabSection() }
                         item { Spacer(modifier = Modifier.height(56.dp)) }
                     }
                 }
@@ -427,6 +447,13 @@ fun HomeScreen(
                 file.parentFile?.let { onNavigateToFiles(it) }
                 showQuickShareDialog = false
             }
+        )
+    }
+
+    if (showGeminiDialog) {
+        GeminiAssistantDialog(
+            currentDirectory = currentDirectory,
+            onDismiss = { showGeminiDialog = false }
         )
     }
 }

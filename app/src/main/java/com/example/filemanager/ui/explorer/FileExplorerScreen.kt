@@ -79,6 +79,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.MainActivity
 import com.example.SecondaryWindowActivity
+import com.example.filemanager.ai.GeminiAssistantDialog
 import com.example.filemanager.apk.ApkInstaller
 import com.example.filemanager.model.*
 import com.example.filemanager.quickshare.QuickShareDialog
@@ -185,6 +186,7 @@ fun FileExplorerScreen(
 
     var showConnectionsDialog by remember { mutableStateOf(false) }
     var quickShareTargetFiles by remember { mutableStateOf<List<File>?>(null) }
+    var geminiTargetFile by remember { mutableStateOf<File?>(null) }
 
     // Cross-window Drag & Drop state (between independent windows or Dual Pane)
     val windowInstanceId = remember { UUID.randomUUID().toString() }
@@ -613,6 +615,22 @@ fun FileExplorerScreen(
                                                 viewModel.clearSelection()
                                             }
                                         )
+                                        if (shareableSelectedFiles.size == 1) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = "Hỏi Gemini AI về tệp",
+                                                        color = CyanGlow
+                                                    )
+                                                },
+                                                leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = CyanGlow) },
+                                                onClick = {
+                                                    showSelectionMoreMenu = false
+                                                    geminiTargetFile = shareableSelectedFiles.first()
+                                                    viewModel.clearSelection()
+                                                }
+                                            )
+                                        }
                                     }
                                     if (selectedItems.size == 1) {
                                         val single = selectedItems.first()
@@ -1672,6 +1690,14 @@ fun FileExplorerScreen(
         QuickShareDialog(
             initialFiles = filesToShare,
             onDismiss = { quickShareTargetFiles = null }
+        )
+    }
+
+    geminiTargetFile?.let { fileForAi ->
+        GeminiAssistantDialog(
+            currentDirectory = currentDir,
+            initialFile = fileForAi,
+            onDismiss = { geminiTargetFile = null }
         )
     }
 
