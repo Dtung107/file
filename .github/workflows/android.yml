@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -45,18 +45,15 @@ jobs:
 
       - name: Ensure Debug Keystore Exists
         run: |
-          if [ -f gradle/debug-signing.b64 ]; then
-            echo "Decoding project debug.keystore from gradle/debug-signing.b64..."
-            base64 -d gradle/debug-signing.b64 > debug.keystore
-          elif [ -f debug.keystore.base64 ]; then
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             echo "Decoding project debug.keystore from debug.keystore.base64..."
             base64 -d debug.keystore.base64 > debug.keystore
-          elif [ -f app/debug.keystore.base64 ]; then
+          elif [ ! -f debug.keystore ] && [ -f app/debug.keystore.base64 ]; then
             echo "Decoding project debug.keystore from app/debug.keystore.base64..."
             base64 -d app/debug.keystore.base64 > debug.keystore
           fi
           if [ ! -f debug.keystore ]; then
-            echo "::warning::debug.keystore, gradle/debug-signing.b64, and debug.keystore.base64 not found; generating temporary CI debug.keystore (SHA-1 will differ from Firebase)."
+            echo "::warning::debug.keystore and debug.keystore.base64 not found in repository; generating temporary CI debug.keystore (SHA-1 will differ from project Firebase SHA-1)."
             keytool -genkeypair -v -keystore debug.keystore \
               -alias androiddebugkey \
               -keyalg RSA \

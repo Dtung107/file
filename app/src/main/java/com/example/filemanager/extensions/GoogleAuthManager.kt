@@ -15,13 +15,13 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
 import com.google.android.gms.tasks.Task
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -73,10 +73,11 @@ object GoogleAuthManager {
 
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    @Volatile
-    private var listenerAttached = false
+    private val auth: FirebaseAuth by lazy { Firebase.auth }
 
-    private val _authState = MutableStateFlow<GoogleAuthUiState>(GoogleAuthUiState.SignedOut)
+    private val _authState = MutableStateFlow<GoogleAuthUiState>(
+        auth.currentUser?.toProfile()?.let { GoogleAuthUiState.SignedIn(it) } ?: GoogleAuthUiState.SignedOut
+    )
     val authState: StateFlow<GoogleAuthUiState> = _authState.asStateFlow()
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -91,35 +92,12 @@ object GoogleAuthManager {
         }
     }
 
-    private fun getFirebaseAuthOrNull(context: Context? = null): FirebaseAuth? {
-        return try {
-            if (context != null && FirebaseApp.getApps(context.applicationContext).isEmpty()) {
-                FirebaseApp.initializeApp(context.applicationContext)
-            }
-            if (context != null && FirebaseApp.getApps(context.applicationContext).isEmpty()) {
-                null
-            } else {
-                Firebase.auth
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "FirebaseAuth unavailable: ${e.message}")
-            null
-        }
-    }
-
-    fun ensureInitialized(context: Context) {
-        val firebaseAuth = getFirebaseAuthOrNull(context) ?: return
+    init {
         try {
-            if (!listenerAttached) {
-                firebaseAuth.addAuthStateListener(authListener)
-                listenerAttached = true
-            }
-            val current = firebaseAuth.currentUser?.toProfile()
-            if (current != null && _authState.value is GoogleAuthUiState.SignedOut) {
-                _authState.value = GoogleAuthUiState.SignedIn(current)
-            }
-            firebaseAuth.pendingAuthResult?.addOnSuccessListener { res ->
-                val profile = (res.user ?: firebaseAuth.currentUser)?.toProfile()
+            auth.addAuthStateListener(authListener)
+            // Recover any pending browser OAuth sign-in result if Activity was recreated
+            auth.pendingAuthResult?.addOnSuccessListener { res ->
+                val profile = (res.user ?: auth.currentUser)?.toProfile()
                 if (profile != null) {
                     _authState.value = GoogleAuthUiState.SignedIn(profile)
                 }
@@ -132,31 +110,17 @@ object GoogleAuthManager {
     }
 
     fun signInWithGoogle(context: Context) {
-        ensureInitialized(context)
-        val firebaseAuth = getFirebaseAuthOrNull(context)
-        if (firebaseAuth == null) {
-            _authState.value = GoogleAuthUiState.Error(
-                message = "Bản APK hiện tại chưa có cấu hình Firebase (google-services.json). Tính năng quản lý tệp offline vẫn hoạt động đầy đủ."
-            )
-            return
-        }
-
         val activity = context.findActivity()
         if (activity == null) {
             _authState.value = GoogleAuthUiState.Error(
                 message = "Không thể mở hộp thoại đăng nhập từ ngữ cảnh hiện tại.",
-                previousProfile = firebaseAuth.currentUser?.toProfile()
+                previousProfile = auth.currentUser?.toProfile()
             )
             return
         }
 
         val serverClientId = try {
-            val resId = context.resources.getIdentifier(
-                "default_web_client_id",
-                "string",
-                context.packageName
-            )
-            if (resId != 0) context.getString(resId) else ""
+            context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
             ""
         }
@@ -165,7 +129,7 @@ object GoogleAuthManager {
             return
         }
 
-        val previousProfile = firebaseAuth.currentUser?.toProfile()
+        val previousProfile = auth.currentUser?.toProfile()
         _authState.value = GoogleAuthUiState.Loading("Đang mở chọn tài khoản Google...")
 
         managerScope.launch {
@@ -234,8 +198,8 @@ object GoogleAuthManager {
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     val firebaseCred = GoogleAuthProvider.getCredential(googleToken, null)
-                    val authResult = firebaseAuth.signInWithCredential(firebaseCred).awaitTask()
-                    val profile = (authResult.user ?: firebaseAuth.currentUser)?.toProfile()
+                    val authResult = auth.signInWithCredential(firebaseCred).awaitTask()
+                    val profile = (authResult.user ?: auth.currentUser)?.toProfile()
                     _authState.value = if (profile != null) {
                         GoogleAuthUiState.SignedIn(profile)
                     } else {
@@ -271,23 +235,15 @@ object GoogleAuthManager {
      * Opens Google OAuth login directly via Chrome Custom Tab / system browser through Firebase Auth.
      */
     fun signInWithGoogleWebOAuth(context: Context) {
-        ensureInitialized(context)
-        val firebaseAuth = getFirebaseAuthOrNull(context)
-        if (firebaseAuth == null) {
-            _authState.value = GoogleAuthUiState.Error(
-                message = "Bản APK hiện tại chưa có cấu hình Firebase (google-services.json). Tính năng quản lý tệp offline vẫn hoạt động bình thường."
-            )
-            return
-        }
         val activity = context.findActivity()
         if (activity == null) {
             _authState.value = GoogleAuthUiState.Error(
                 message = "Không thể mở trình duyệt đăng nhập từ ngữ cảnh hiện tại.",
-                previousProfile = firebaseAuth.currentUser?.toProfile()
+                previousProfile = auth.currentUser?.toProfile()
             )
             return
         }
-        val previousProfile = firebaseAuth.currentUser?.toProfile()
+        val previousProfile = auth.currentUser?.toProfile()
         _authState.value = GoogleAuthUiState.Loading("Đang mở trang đăng nhập Google an toàn...")
         managerScope.launch {
             launchFirebaseGoogleWebOAuth(activity, previousProfile)
@@ -298,16 +254,8 @@ object GoogleAuthManager {
         activity: Activity,
         previousProfile: GoogleAccountProfile?
     ) {
-        val firebaseAuth = getFirebaseAuthOrNull(activity)
-        if (firebaseAuth == null) {
-            _authState.value = GoogleAuthUiState.Error(
-                message = "Bản APK hiện tại chưa có cấu hình Firebase (google-services.json).",
-                previousProfile = previousProfile
-            )
-            return
-        }
         try {
-            val existingUser = firebaseAuth.currentUser?.toProfile()
+            val existingUser = auth.currentUser?.toProfile()
             if (existingUser != null && previousProfile == null) {
                 _authState.value = GoogleAuthUiState.SignedIn(existingUser)
                 return
@@ -319,9 +267,9 @@ object GoogleAuthManager {
                 .addCustomParameter("prompt", "select_account")
                 .build()
 
-            val result = firebaseAuth.startActivityForSignInWithProvider(activity, provider).awaitTask()
+            val result = auth.startActivityForSignInWithProvider(activity, provider).awaitTask()
 
-            val profile = (result.user ?: firebaseAuth.currentUser)?.toProfile()
+            val profile = (result.user ?: auth.currentUser)?.toProfile()
             _authState.value = if (profile != null) {
                 GoogleAuthUiState.SignedIn(profile)
             } else {
@@ -434,7 +382,7 @@ object GoogleAuthManager {
                     Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
                     try {
-                        getFirebaseAuthOrNull(context)?.signOut()
+                        auth.signOut()
                     } catch (e: Exception) {
                         Log.w(TAG, "Firebase signOut notice: ${e.message}")
                     }
@@ -454,7 +402,7 @@ object GoogleAuthManager {
     }
 
     fun dismissError() {
-        val current = getFirebaseAuthOrNull()?.currentUser?.toProfile()
+        val current = auth.currentUser?.toProfile()
         _authState.value = if (current != null) {
             GoogleAuthUiState.SignedIn(current)
         } else {

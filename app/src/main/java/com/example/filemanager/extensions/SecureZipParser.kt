@@ -31,9 +31,7 @@ object SecureZipParser {
         "__pycache__",
         ".dart_tool",
         "__MACOSX",
-        ".kotlin",
-        ".aistudio",
-        ".build-outputs"
+        ".kotlin"
     )
 
     private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:.*")

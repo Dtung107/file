@@ -191,13 +191,13 @@ fun SourcePackageScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Sao lưu & Đồng bộ mã nguồn",
+                            text = "Mã nguồn cập nhật",
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         )
                         Text(
-                            text = "Bản sao mã nguồn đầy đủ của phiên bản APK hiện tại",
+                            text = "Đóng gói đầy đủ mã nguồn & cấu hình build APK",
                             color = TextSecondary,
                             fontSize = 11.5.sp
                         )
@@ -472,7 +472,7 @@ fun SourcePackageScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Lưu ý đồng bộ: Mọi bản cập nhật mới nhất được hợp nhất tại trang chủ AI Studio. Tệp .ZIP tại đây là bản sao lưu đầy đủ của chính APK bạn đang cài (gồm cấu hình Firebase & khóa ký chuẩn), dùng để lưu dự phòng hoặc đẩy sang GitHub Actions build lại APK.",
+                                text = "Lưu ý AI Studio Preview: Bản xem trước trình duyệt lưu tệp vào Download/ của máy ảo đám mây. Hãy mở \"Cửa sổ dự phòng\" hoặc dùng nút \"Đẩy gói này lên GitHub & Tạo APK\" để đồng bộ trực tiếp mã nguồn mới và file .APK về điện thoại.",
                                 color = TextSecondary,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp

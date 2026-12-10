@@ -71,7 +71,7 @@ object StoragePermissionHelper {
         return if (requiresManageAllFilesAccess()) {
             evaluateStorageAccess(
                 sdkInt = Build.VERSION.SDK_INT,
-                isExternalStorageManager = runCatching { Environment.isExternalStorageManager() }.getOrDefault(false),
+                isExternalStorageManager = Environment.isExternalStorageManager(),
                 readGranted = true,
                 writeGranted = true
             )

@@ -821,13 +821,10 @@ class GitHubApkPushManager(
 
                   - name: Restore debug.keystore if bundled
                     run: |
-                      if [ -f gradle/debug-signing.b64 ]; then
-                        echo "Decoding gradle/debug-signing.b64..."
-                        base64 -d gradle/debug-signing.b64 > debug.keystore
-                      elif [ -f debug.keystore.base64 ]; then
+                      if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
                         echo "Decoding debug.keystore.base64..."
                         base64 -d debug.keystore.base64 > debug.keystore
-                      elif [ -f app/debug.keystore.base64 ]; then
+                      elif [ ! -f debug.keystore ] && [ -f app/debug.keystore.base64 ]; then
                         echo "Decoding app/debug.keystore.base64..."
                         base64 -d app/debug.keystore.base64 > debug.keystore
                       fi

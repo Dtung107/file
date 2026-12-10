@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.filemanager.ai.GeminiAssistantDialog
 import com.example.filemanager.gamedata.GameDataExplorer
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
@@ -69,7 +68,6 @@ fun AnalyzerScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var activeSubView by remember { mutableStateOf<ActiveToolView>(ActiveToolView.None) }
-    var showGeminiDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activeSubView != ActiveToolView.None) {
         activeSubView = ActiveToolView.None
@@ -77,7 +75,6 @@ fun AnalyzerScreen(
 
     val tools = remember {
         listOf(
-            ToolItemDef("gemini", "Trợ lý AI Gemini", "Phân tích tệp, ảnh, mã nguồn & gợi ý sắp xếp thư mục", Icons.Default.AutoAwesome, CyanGlow),
             ToolItemDef("storage", "Phân tích bộ nhớ", "Thống kê dung lượng theo danh mục tệp", Icons.Default.PieChart, CyanAccent),
             ToolItemDef("apk", "Trình kiểm tra APK", "Phân tích package, version, permissions, signatures", Icons.Default.Android, ColorSuccessGreen),
             ToolItemDef("db", "Trình xem Database", "Duyệt bảng, cấu trúc schema và truy vấn SQLite", Icons.Default.Storage, GoldAccent),
@@ -154,7 +151,6 @@ fun AnalyzerScreen(
                                 accentColor = item.iconTint
                             ) {
                                 when (item.id) {
-                                    "gemini" -> showGeminiDialog = true
                                     "storage" -> activeSubView = ActiveToolView.StorageAnalyzer
                                     "apk" -> activeSubView = ActiveToolView.ApkPicker
                                     "db" -> activeSubView = ActiveToolView.DatabasePicker
@@ -217,13 +213,6 @@ fun AnalyzerScreen(
                 }
             }
         }
-    }
-
-    if (showGeminiDialog) {
-        GeminiAssistantDialog(
-            currentDirectory = currentDirectory,
-            onDismiss = { showGeminiDialog = false }
-        )
     }
 }
 
