@@ -11,7 +11,8 @@
         "android_client_info": {
           "package_name": "com.aistudio.filemanagerpro.flmpro"
         }
-      },
+      }
+    },
     {
       "client_info": {
         "mobilesdk_app_id": "1:574854556615:android:7265869f9a0073dd8187e2",
@@ -21,7 +22,7 @@
       },
       "oauth_client": [
         {
-          "client_id": "574854556615-a62cfovatl88jedl6t71hef4d2t6gsk3.apps.googleusercontent.com",
+          "client_id": "https://googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.aistudio.filemanagerpro.flmpro",
@@ -29,20 +30,20 @@
           }
         },
         {
-          "client_id": "574854556615-00g43559uul20819a4fsa1g6dm0j3f2k.apps.googleusercontent.com",
+          "client_id": "https://googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyBqD0ZZUolSNYyTH87e9k5-Sg2piazXAJ0"
+          "current_key": "AIzaSyBqD0ZZUo15NVyTH87e9k5-Sg2piezXAJO"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "574854556615-00g43559uul20819a4fsa1g6dm0j3f2k.apps.googleusercontent.com",
+              "client_id": "https://googleusercontent.com",
               "client_type": 3
             }
           ]
