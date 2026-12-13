@@ -9,7 +9,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.dt.filemanagerpro.psgcbw.v1"
+    applicationId = "com.aistudio.filemanagerpro.psgcbw"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
