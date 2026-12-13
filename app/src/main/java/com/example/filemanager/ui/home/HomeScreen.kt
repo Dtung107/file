@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,10 +42,7 @@ import com.example.filemanager.quickshare.QuickShareHomeCard
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
-import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
-import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
-import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
-import com.example.filemanager.utils.rememberStoragePermissionState
+import com.example.filemanager.ui.explorer.openNewAppWindow
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.ui.theme.*
@@ -55,6 +53,7 @@ private data class HomeCategory(
     val subtitle: String,
     val icon: ImageVector,
     val iconColor: Color,
+    val testTag: String = "",
     val onClick: () -> Unit
 )
 
@@ -63,57 +62,58 @@ private data class HomeCategory(
 fun HomeScreen(
     viewModel: MainViewModel,
     onNavigateToFiles: (File) -> Unit,
-    onNavigateToSourcePackage: () -> Unit = {},
+    onNavigateToAnalyzer: () -> Unit = {},
     onNavigateToSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val storageVolumes by viewModel.storageVolumes.collectAsState()
-    val currentDirectory by viewModel.currentDirectory.collectAsState()
-    val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
     val quickShareState by QuickShareEngine.state.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
-    var showGitHubDialog by remember { mutableStateOf(false) }
     var showQuickShareDialog by remember { mutableStateOf(false) }
 
-    val storagePermissionState = rememberStoragePermissionState(
-        onPermissionChanged = { viewModel.refreshStoragePermission() },
-        onPermissionGranted = { viewModel.refreshStoragePermission() }
-    )
-    val hasPermission = storagePermissionState.hasPermission
+    val persistedSafFolders by viewModel.persistedSafFolders.collectAsState()
+    val hasSafAccess = persistedSafFolders.isNotEmpty()
 
     val safLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            viewModel.handleSafUri(uri)
+            viewModel.handleSafUri(uri, openAfterGrant = true)
         }
     }
 
-    val internalDir = remember { Environment.getExternalStorageDirectory() }
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.handlePickedSafFile(uri)
+        }
+    }
 
-    val categories = remember(storageVolumes) {
+    val internalDir = remember {
+        runCatching { context.getExternalFilesDir(null) ?: context.filesDir }.getOrElse { context.filesDir }
+    }
+
+    val storageCategories = remember(storageVolumes, persistedSafFolders) {
         val primary = storageVolumes.find { it.isPrimary }
-        val internalSubtitle = if (primary != null && primary.totalBytes > 0L) {
+        val internalSubtitle = if (persistedSafFolders.isNotEmpty()) {
+            "${persistedSafFolders.size} thư mục SAF đã cấp quyền"
+        } else if (primary != null && primary.totalBytes > 0L) {
             "Trống ${FileItem.formatBytes(primary.freeBytes)} / ${FileItem.formatBytes(primary.totalBytes)}"
         } else {
-            "Thư mục gốc máy"
-        }
-        val sd = storageVolumes.find { it.isRemovable }
-        val sdSubtitle = if (sd != null && sd.totalBytes > 0L) {
-            "Trống ${FileItem.formatBytes(sd.freeBytes)} / ${FileItem.formatBytes(sd.totalBytes)}"
-        } else {
-            "Thẻ nhớ / SAF"
+            "Bộ nhớ ứng dụng"
         }
         listOf(
-            HomeCategory("Bộ nhớ trong", internalSubtitle, Icons.Default.PhoneAndroid, GoldAccent) {
-                viewModel.openStorageRoot(internalDir)
-            },
-            HomeCategory("Thẻ nhớ SD", sdSubtitle, Icons.Default.SdCard, CyanAccent) {
-                if (sd != null) {
-                    viewModel.openStorageRoot(File(sd.path))
+            HomeCategory("Bộ nhớ trong", internalSubtitle, Icons.Default.PhoneAndroid, GoldAccent, "home_internal_storage_card") {
+                val firstSaf = persistedSafFolders.firstOrNull()
+                if (firstSaf != null) {
+                    viewModel.openSafRoot(firstSaf)
                 } else {
-                    safLauncher.launch(null)
+                    viewModel.openStorageRoot(internalDir)
                 }
+            },
+            HomeCategory("Chọn thư mục SAF", "Bộ nhớ / Thẻ SD / OTG", Icons.Default.FolderShared, CyanAccent, "home_sd_storage_card") {
+                safLauncher.launch(null)
             }
         )
     }
@@ -201,6 +201,7 @@ fun HomeScreen(
                                 icon = Icons.Default.Settings,
                                 contentDescription = "Cài đặt",
                                 tint = GoldAccent,
+                                modifier = Modifier.testTag("home_settings_button"),
                                 onClick = onNavigateToSettings
                             )
                         }
@@ -218,11 +219,11 @@ fun HomeScreen(
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
 
                 val permissionBanner: @Composable () -> Unit = {
-                    if (!hasPermission) {
+                    if (!hasSafAccess) {
                         Surface(
-                            color = GoldAccent.copy(alpha = 0.1f),
+                            color = ElectricBlue.copy(alpha = 0.1f),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.48f)),
+                            border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.48f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -231,15 +232,15 @@ fun HomeScreen(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = GoldAccent.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                                    color = ElectricBlue.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.5f)),
                                     modifier = Modifier.size(42.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.Default.Security,
+                                            Icons.Default.FolderShared,
                                             contentDescription = null,
-                                            tint = GoldAccent,
+                                            tint = ElectricBlue,
                                             modifier = Modifier.size(21.dp)
                                         )
                                     }
@@ -247,63 +248,39 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Cần quyền truy cập bộ nhớ",
+                                        text = "Chọn thư mục qua SAF",
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary,
                                         fontSize = 13.5.sp
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Cấp quyền quản lý toàn bộ tệp trên thiết bị.",
+                                        text = "Dùng Storage Access Framework chuẩn Android để mở và quản lý tệp an toàn.",
                                         color = TextSecondary,
                                         fontSize = 11.5.sp
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    onClick = { storagePermissionState.requestPermission() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
+                                    onClick = { safLauncher.launch(null) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("home_grant_storage_permission_button")
                                 ) {
-                                    Text("Cấp quyền", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Chọn thư mục", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
                 }
 
-                val googleTabSection: @Composable () -> Unit = {
-                    GoogleAccountPortalCard(compact = true)
-                }
-
-                val githubTabSection: @Composable () -> Unit = {
-                    GitHubExtensionSummaryCard(
-                        gitHubState = gitHubState,
-                        onOpenSettingsAndPushDialog = { showGitHubDialog = true }
-                    )
-                }
-
-                val sourcePackageTabSection: @Composable () -> Unit = {
-                    PremiumFeatureCard(
-                        title = "Tải về mã nguồn cập nhật (.ZIP)",
-                        subtitle = "Đóng gói đầy đủ tệp cập nhật & đẩy 1-chạm lên GitHub",
-                        icon = Icons.Default.Inventory2,
-                        accentColor = CyanGlow,
-                        badgeText = "MỚI",
-                        modifier = Modifier.testTag("home_source_package_card")
-                    ) {
-                        onNavigateToSourcePackage()
-                    }
-                }
-
                 val storageTabsSection: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumSectionHeader(
-                            title = "BỘ NHỚ & THẺ NHỚ",
+                            title = "BỘ NHỚ & THƯ MỤC SAF",
                             accentColor = GoldAccent
                         )
                         Row(
@@ -311,21 +288,48 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CategoryRowCard(
-                                category = categories[0],
+                                category = storageCategories[0],
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("home_internal_storage_card")
+                                    .testTag(storageCategories[0].testTag)
                             )
-                            if (categories.size > 1) {
+                            if (storageCategories.size > 1) {
                                 CategoryRowCard(
-                                    category = categories[1],
+                                    category = storageCategories[1],
                                     modifier = Modifier
                                         .weight(1f)
-                                        .testTag("home_sd_storage_card")
+                                        .testTag(storageCategories[1].testTag)
                                 )
                             } else {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
+                        }
+                        if (persistedSafFolders.isNotEmpty()) {
+                            persistedSafFolders.forEach { safEntry ->
+                                PremiumFeatureCard(
+                                    title = safEntry.displayName,
+                                    subtitle = if (safEntry.isWritable) "Thư mục SAF • Đọc & Ghi" else "Thư mục SAF • Chỉ đọc",
+                                    icon = Icons.Default.FolderSpecial,
+                                    accentColor = CyanAccent,
+                                    badgeText = "SAF"
+                                ) {
+                                    viewModel.openSafRoot(safEntry)
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("home_open_saf_document_button")
+                        ) {
+                            Icon(Icons.Default.InsertDriveFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Mở nhanh một tệp từ thiết bị (SAF)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -333,7 +337,7 @@ fun HomeScreen(
                 val quickShareTabSection: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumSectionHeader(
-                            title = "TIỆN ÍCH MỞ RỘNG • CHIA SẺ ĐA NỀN TẢNG",
+                            title = "CHIA SẺ TỆP ĐA NỀN TẢNG",
                             accentColor = CyanGlow
                         )
                         QuickShareHomeCard(
@@ -347,6 +351,44 @@ fun HomeScreen(
                                 }
                             }
                         )
+                    }
+                }
+
+                val storageAnalyzerSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumSectionHeader(
+                            title = "QUẢN LÝ BỘ NHỚ & CHẨN ĐOÁN",
+                            accentColor = VioletGlow
+                        )
+                        PremiumFeatureCard(
+                            title = "Phân tích bộ nhớ & Tìm tệp trùng",
+                            subtitle = "Thống kê dung lượng, quét tệp trùng SHA-256, APK, SQLite, Hex",
+                            icon = Icons.Default.PieChart,
+                            accentColor = VioletGlow,
+                            badgeText = "OFFLINE",
+                            modifier = Modifier.testTag("home_storage_analyzer_card")
+                        ) {
+                            onNavigateToAnalyzer()
+                        }
+                    }
+                }
+
+                val multiWindowSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PremiumSectionHeader(
+                            title = "TIỆN ÍCH ĐA CỬA SỔ",
+                            accentColor = CyanAccent
+                        )
+                        PremiumFeatureCard(
+                            title = "Mở cửa sổ mới (2 ứng dụng độc lập)",
+                            subtitle = "Mở thêm cửa sổ quản lý tệp riêng biệt để kéo thả & sao chép song song",
+                            icon = Icons.AutoMirrored.Filled.Launch,
+                            accentColor = CyanAccent,
+                            badgeText = "2 CỬA SỔ",
+                            modifier = Modifier.testTag("home_new_window_card")
+                        ) {
+                            openNewAppWindow(context, internalDir.absolutePath)
+                        }
                     }
                 }
 
@@ -367,8 +409,8 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             permissionBanner()
-                            googleTabSection()
-                            githubTabSection()
+                            storageTabsSection()
+                            storageAnalyzerSection()
                         }
                         Column(
                             modifier = Modifier
@@ -378,9 +420,8 @@ fun HomeScreen(
                                 .padding(top = 12.dp, bottom = 100.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            sourcePackageTabSection()
-                            storageTabsSection()
                             quickShareTabSection()
+                            multiWindowSection()
                             Spacer(modifier = Modifier.height(64.dp))
                         }
                     }
@@ -388,36 +429,23 @@ fun HomeScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = 14.dp)
+                            .testTag("home_lazy_column"),
                         contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (!hasPermission) {
+                        if (!hasSafAccess) {
                             item { permissionBanner() }
                         }
-                        // 1. Cổng đăng nhập tài khoản Google (tinh gọn)
-                        item { googleTabSection() }
-                        // 2. Đẩy lên GitHub tạo APK
-                        item { githubTabSection() }
-                        // 3. Tải về mã nguồn cập nhật
-                        item { sourcePackageTabSection() }
-                        // 4. Bộ nhớ trong & Thẻ nhớ SD
                         item { storageTabsSection() }
-                        // 5. Tiện ích mở rộng: Chia sẻ nhanh đa nền tảng
                         item { quickShareTabSection() }
+                        item { storageAnalyzerSection() }
+                        item { multiWindowSection() }
                         item { Spacer(modifier = Modifier.height(56.dp)) }
                     }
                 }
             }
         }
-    }
-
-    if (showGitHubDialog) {
-        GitHubEnvSettingsDialog(
-            pushManager = viewModel.gitHubPushManager,
-            defaultDirectory = currentDirectory,
-            onDismiss = { showGitHubDialog = false }
-        )
     }
 
     if (showQuickShareDialog) {

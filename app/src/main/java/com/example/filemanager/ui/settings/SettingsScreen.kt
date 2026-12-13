@@ -21,14 +21,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
-import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
-import com.example.filemanager.ui.extensions.GitHubEnvSettingsDialog
-import com.example.filemanager.ui.extensions.GitHubExtensionSummaryCard
-import com.example.filemanager.ui.extensions.GoogleAccountPortalCard
-import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.ui.theme.*
@@ -37,29 +33,30 @@ import com.example.ui.theme.*
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    onBack: () -> Unit,
-    onNavigateToSourcePackage: () -> Unit = {}
+    onBack: () -> Unit
 ) {
     val showHidden by viewModel.showHiddenFiles.collectAsState()
     val isGridView by viewModel.isGridView.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
-    val currentDirectory by viewModel.currentDirectory.collectAsState()
     val startInFilesByDefault by viewModel.startInFilesByDefault.collectAsState()
     val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
-    val gitHubState by viewModel.gitHubPushManager.state.collectAsState()
-    var showGitHubDialog by remember { mutableStateOf(false) }
 
-    val storagePermissionState = rememberStoragePermissionState(
-        onPermissionChanged = { viewModel.refreshStoragePermission() },
-        onPermissionGranted = { viewModel.refreshStoragePermission() }
-    )
-    val hasAllFilesPermission = storagePermissionState.hasPermission
+    val persistedSafFolders by viewModel.persistedSafFolders.collectAsState()
+    val hasSafAccess = persistedSafFolders.isNotEmpty()
 
     val safLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            viewModel.handleSafUri(uri)
+            viewModel.handleSafUri(uri, openAfterGrant = false)
+        }
+    }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.handlePickedSafFile(uri)
         }
     }
 
@@ -90,40 +87,6 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Extensions: Google Account & GitHub Token / APK Build
-                item {
-                    PremiumSectionHeader(
-                        title = "TIỆN ÍCH MỞ RỘNG (GOOGLE & GITHUB APK)",
-                        accentColor = VioletGlow
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GoogleAccountPortalCard()
-                        GitHubExtensionSummaryCard(
-                            gitHubState = gitHubState,
-                            onOpenSettingsAndPushDialog = { showGitHubDialog = true }
-                        )
-                    }
-                }
-
-                // Updated Source Code Export Shortcut
-                item {
-                    PremiumSectionHeader(
-                        title = "MÃ NGUỒN CẬP NHẬT",
-                        accentColor = CyanAccent
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    PremiumFeatureCard(
-                        title = "Tải về gói mã nguồn cập nhật (.ZIP)",
-                        subtitle = "Lưu gói mã nguồn dự án hoàn chỉnh hoặc đẩy lên GitHub",
-                        icon = Icons.Default.Inventory2,
-                        accentColor = CyanGlow,
-                        badgeText = "ZIP"
-                    ) {
-                        onNavigateToSourcePackage()
-                    }
-                }
-
                 // Display Settings
                 item {
                     PremiumSectionHeader(
@@ -247,10 +210,10 @@ fun SettingsScreen(
                     }
                 }
 
-                // Storage Permissions (All Files Access + SAF)
+                // Storage Access Framework (SAF)
                 item {
                     PremiumSectionHeader(
-                        title = "QUYỀN LƯU TRỮ (ALL FILES & SAF)",
+                        title = "TRUY CẬP BỘ NHỚ CHUẨN SAF",
                         accentColor = ElectricBlue
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -272,14 +235,14 @@ fun SettingsScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = if (hasAllFilesPermission) Icons.Default.VerifiedUser else Icons.Default.Security,
+                                        imageVector = if (hasSafAccess) Icons.Default.VerifiedUser else Icons.Default.FolderShared,
                                         contentDescription = null,
-                                        tint = if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent,
+                                        tint = if (hasSafAccess) ColorSuccessGreen else CyanAccent,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Quyền quản lý tất cả tệp",
+                                        text = "Storage Access Framework (SAF)",
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp
@@ -287,15 +250,15 @@ fun SettingsScreen(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = (if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent).copy(alpha = 0.16f),
+                                    color = (if (hasSafAccess) ColorSuccessGreen else CyanAccent).copy(alpha = 0.16f),
                                     border = BorderStroke(
                                         1.dp,
-                                        (if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent).copy(alpha = 0.45f)
+                                        (if (hasSafAccess) ColorSuccessGreen else CyanAccent).copy(alpha = 0.45f)
                                     )
                                 ) {
                                     Text(
-                                        text = if (hasAllFilesPermission) "ĐÃ CẤP" else "CHƯA CẤP",
-                                        color = if (hasAllFilesPermission) ColorSuccessGreen else GoldAccent,
+                                        text = if (hasSafAccess) "${persistedSafFolders.size} THƯ MỤC" else "CHƯA CHỌN",
+                                        color = if (hasSafAccess) ColorSuccessGreen else CyanAccent,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -304,41 +267,7 @@ fun SettingsScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Cho phép ứng dụng đọc, ghi, giải nén và quản lý trực tiếp các thư mục trên bộ nhớ thiết bị (MANAGE_EXTERNAL_STORAGE).",
-                                color = TextSecondary,
-                                fontSize = 12.5.sp,
-                                lineHeight = 17.sp
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = { storagePermissionState.requestPermission() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (hasAllFilesPermission) CharcoalSurfaceHighlight else GoldAccent
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_manage_storage_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.AdminPanelSettings,
-                                    contentDescription = null,
-                                    tint = if (hasAllFilesPermission) TextPrimary else Color.Black,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (hasAllFilesPermission) "Quản lý quyền All Files trong Cài đặt" else "Cấp quyền truy cập tất cả tệp",
-                                    color = if (hasAllFilesPermission) TextPrimary else Color.Black,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-
-                            HorizontalDivider(color = CharcoalDivider, modifier = Modifier.padding(vertical = 12.dp))
-
-                            Text(
-                                text = "Ngoài ra có thể cấp quyền cho từng thư mục ngoài hoặc USB OTG bằng Storage Access Framework (SAF).",
+                                text = "Ứng dụng sử dụng Storage Access Framework (SAF) tiêu chuẩn của Android để bạn chủ động chọn thư mục hoặc tệp cần quản lý, tuân thủ bảo mật Scoped Storage trên Google Play.",
                                 color = TextSecondary,
                                 fontSize = 12.5.sp,
                                 lineHeight = 17.sp
@@ -351,10 +280,65 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
+                                    .testTag("settings_manage_storage_button")
                             ) {
                                 Icon(Icons.Default.FolderSpecial, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Cấp quyền thư mục tùy chọn (SAF)", fontWeight = FontWeight.SemiBold)
+                                Text("Chọn thư mục cấp quyền (SAF)", fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_saf_file_button")
+                            ) {
+                                Icon(Icons.Default.InsertDriveFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Mở nhanh một tệp qua SAF", fontWeight = FontWeight.SemiBold)
+                            }
+
+                            if (persistedSafFolders.isNotEmpty()) {
+                                HorizontalDivider(color = CharcoalDivider, modifier = Modifier.padding(vertical = 12.dp))
+                                Text(
+                                    text = "Thư mục SAF đã cấp quyền (${persistedSafFolders.size})",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                persistedSafFolders.forEach { entry ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Folder, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(entry.displayName, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                text = if (entry.isWritable) "Đọc & Ghi" else "Chỉ đọc",
+                                                color = TextMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        TextButton(onClick = { viewModel.openSafRoot(entry) }) {
+                                            Text("Mở", color = CyanAccent, fontSize = 12.sp)
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.revokeSafFolder(entry.treeUri) },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Thu hồi quyền", tint = ColorErrorRed, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -392,31 +376,27 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text("FILE MANAGER PRO", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 16.sp)
-                                    Text("Phiên bản 1.0.0 • Dark Premium Edition", color = GoldAccent, fontSize = 12.sp)
+                                    Text(
+                                        text = "Phiên bản ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • Bản phát hành chính thức",
+                                        color = GoldAccent,
+                                        fontSize = 12.sp
+                                    )
                                 }
                             }
 
                             HorizontalDivider(color = CharcoalDivider, modifier = Modifier.padding(vertical = 4.dp))
 
-                            Text("• Giao diện: Dark Premium Obsidian M3 (Cyan / Vàng / Tím)", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Quản lý bộ nhớ: Bộ nhớ trong, Thẻ nhớ SD, SAF / USB OTG, Dual Window", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Chia sẻ nhanh đa nền tảng: Truyền tệp Wi-Fi LAN, mã QR và Web Share", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Nén & Giải nén: ZIP, 7Z, TAR, GZ, BZ2, XZ, ZSTD hỗ trợ mật khẩu", color = TextSecondary, fontSize = 12.sp)
                             Text("• Phân tích APK: Manifest, CPU ABIs, DEX, Quyền, Chữ ký số", color = TextSecondary, fontSize = 12.sp)
-                            Text("• SQLite Viewer: Phân trang lớn, console SQL SELECT chỉ đọc, xuất CSV/JSON", color = TextSecondary, fontSize = 12.sp)
-                            Text("• Hex Editor: Đọc chunked streaming, tìm kiếm hex/text, nhảy offset", color = TextSecondary, fontSize = 12.sp)
-                            Text("• Game Data: Nhận diện UnityFS, Unreal PAK, Dalvik DEX, Entropy mã hóa", color = TextSecondary, fontSize = 12.sp)
-                            Text("• Tự động build: Tích hợp sẵn GitHub Actions CI/CD (.github/workflows/android.yml)", color = TextSecondary, fontSize = 12.sp)
-                            Text("• An toàn: Hoạt động 100% offline, không gửi dữ liệu ra máy chủ", color = TextSecondary, fontSize = 12.sp)
+                            Text("• SQLite & Hex Editor: Phân trang lớn, truy vấn SELECT, sửa nhị phân từng byte", color = TextSecondary, fontSize = 12.sp)
+                            Text("• Game Data: Nhận diện UnityFS, Unreal PAK, Dalvik DEX, Entropy", color = TextSecondary, fontSize = 12.sp)
+                            Text("• An toàn & Riêng tư: Hoạt động hoàn toàn nội bộ, không thu thập dữ liệu hay khóa API", color = TextSecondary, fontSize = 12.sp)
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showGitHubDialog) {
-        GitHubEnvSettingsDialog(
-            pushManager = viewModel.gitHubPushManager,
-            defaultDirectory = currentDirectory,
-            onDismiss = { showGitHubDialog = false }
-        )
     }
 }

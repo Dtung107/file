@@ -29,7 +29,7 @@ import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class MainViewModelSelectionTest {
 
     @get:Rule
@@ -141,11 +141,12 @@ class MainViewModelSelectionTest {
         // Cut via clipboard and verify same-directory paste is safely ignored (file stays intact)
         viewModel.setClipboardItems(ClipboardAction.CUT, listOf(sampleItem))
         viewModel.pasteClipboard(sourceDir)
+        awaitIdle { !viewModel.operationProgress.value.isRunning }
         assertTrue(sampleFile.exists())
 
         // Paste cut into nestedDir moves file and clears clipboard
         viewModel.pasteClipboard(nestedDir)
-        awaitIdle { File(nestedDir, "note.txt").exists() && !viewModel.operationProgress.value.isRunning }
+        awaitIdle { File(nestedDir, "note.txt").exists() && viewModel.clipboard.value == null && !viewModel.operationProgress.value.isRunning }
         assertFalse(sampleFile.exists())
         assertTrue(File(nestedDir, "note.txt").exists())
         assertNull(viewModel.clipboard.value)

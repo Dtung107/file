@@ -160,6 +160,18 @@ object FileUtils {
         }
     }
 
+    fun openExternalUrl(context: Context, url: String): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun shareFile(context: Context, file: File): Boolean {
         return try {
             val uri = FileProvider.getUriForFile(
@@ -227,6 +239,77 @@ object FileUtils {
             context.startActivity(chooser)
             true
         } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun shareFileItems(context: Context, items: List<com.example.filemanager.model.FileItem>): Boolean {
+        val shareable = items.filter { !it.isDirectory }
+        if (shareable.isEmpty()) return false
+        return try {
+            val uris = ArrayList<Uri>(shareable.size)
+            val mimeTypes = mutableSetOf<String>()
+            val authority = "${context.packageName}.fileprovider"
+
+            for (item in shareable) {
+                val uri = item.uri ?: if (SafManager.isSafUriString(item.path)) {
+                    Uri.parse(item.path)
+                } else {
+                    val f = File(item.path)
+                    if (!f.exists() || !f.isFile) continue
+                    FileProvider.getUriForFile(context, authority, f)
+                }
+                uris.add(uri)
+                mimeTypes.add(if (item.mimeType.isNotBlank() && item.mimeType != "resource/folder") item.mimeType else getMimeType(item.name))
+            }
+
+            if (uris.isEmpty()) return false
+            val commonMime = when {
+                mimeTypes.size == 1 -> mimeTypes.first()
+                mimeTypes.all { it != "*/*" && it.contains('/') } -> {
+                    val tops = mimeTypes.map { it.substringBefore('/') }.toSet()
+                    if (tops.size == 1) "${tops.first()}/*" else "*/*"
+                }
+                else -> "*/*"
+            }
+
+            if (uris.size == 1) {
+                val singleUri = uris.first()
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = commonMime
+                    putExtra(Intent.EXTRA_STREAM, singleUri)
+                    clipData = ClipData.newUri(context.contentResolver, shareable.first().name, singleUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(intent, "Chia sẻ tệp").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } else {
+                val clip = ClipData(
+                    ClipDescription("Chia sẻ ${uris.size} tệp", arrayOf(commonMime)),
+                    ClipData.Item(uris.first())
+                )
+                for (i in 1 until uris.size) {
+                    clip.addItem(ClipData.Item(uris[i]))
+                }
+                val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = commonMime
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    clipData = clip
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(intent, "Chia sẻ ${uris.size} tệp").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            }
+            true
+        } catch (_: Exception) {
             false
         }
     }

@@ -34,7 +34,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.filemanager.archive.*
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.utils.FileOperations
-import com.example.filemanager.utils.rememberStoragePermissionState
+import com.example.filemanager.utils.SafManager
+import com.example.filemanager.utils.StoragePermissionHelper
 import com.example.ui.theme.*
 import java.io.File
 import java.io.FileOutputStream
@@ -766,11 +767,18 @@ fun FolderPickerDialog(
     var showNewFolderInput by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
 
-    val storagePermissionState = rememberStoragePermissionState(
-        onPermissionChanged = { refreshTrigger++ },
-        onPermissionGranted = { refreshTrigger++ }
-    )
-    val hasStoragePermission = storagePermissionState.hasPermission
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            SafManager.takePersistableUriPermission(context, uri)
+            refreshTrigger++
+        }
+    }
+
+    val isCurrentDirReadable = remember(currentDir, refreshTrigger) {
+        StoragePermissionHelper.isLocalDirectoryReadable(currentDir)
+    }
 
     val systemZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -866,11 +874,11 @@ fun FolderPickerDialog(
                     }
                 }
 
-                // Storage permission prompt when not granted yet
-                if (!hasStoragePermission) {
+                // SAF action prompt when local folder isn't directly readable without SAF
+                if (!isCurrentDirReadable) {
                     Surface(
-                        color = ColorWarningAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, ColorWarningAmber.copy(alpha = 0.45f)),
+                        color = CyanAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -880,20 +888,30 @@ fun FolderPickerDialog(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Security, contentDescription = null, tint = ColorWarningAmber, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.FolderShared, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Chưa có quyền đọc tất cả tệp .zip / thư mục.",
+                                text = if (showZipFiles) {
+                                    "Chọn tệp .zip bằng Storage Access Framework (SAF) hoặc dùng bộ nhớ ứng dụng."
+                                } else {
+                                    "Dùng bộ nhớ ứng dụng hoặc chọn thư mục nguồn qua SAF."
+                                },
                                 color = TextPrimary,
                                 fontSize = 11.5.sp,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             TextButton(
-                                onClick = { storagePermissionState.requestPermission() },
+                                onClick = {
+                                    if (showZipFiles) {
+                                        systemZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                                    } else {
+                                        safFolderLauncher.launch(null)
+                                    }
+                                },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                             ) {
-                                Text("Cấp quyền", color = ColorWarningAmber, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                Text("Chọn SAF", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                             }
                         }
                     }

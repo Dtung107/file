@@ -89,7 +89,8 @@ import com.example.filemanager.utils.FileThumbnailLoader
 import com.example.filemanager.utils.FileUtils
 import com.example.filemanager.utils.HashUtils
 import com.example.filemanager.utils.NetworkSharingManager
-import com.example.filemanager.utils.rememberStoragePermissionState
+import com.example.filemanager.utils.SafManager
+import com.example.filemanager.utils.StoragePermissionHelper
 import com.example.filemanager.viewmodel.DualPaneSplit
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.filemanager.viewmodel.ScreenDestination
@@ -115,14 +116,12 @@ fun FileExplorerScreen(
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     // Primary pane state
     val currentDir by viewModel.currentDirectory.collectAsState()
     val activeCategoryTitle by viewModel.activeCategoryTitle.collectAsState()
     val fileItems by viewModel.fileItems.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
-    val storageVolumes by viewModel.storageVolumes.collectAsState()
 
     // Dual pane state
     val isDualPane by viewModel.isDualPaneMode.collectAsState()
@@ -146,12 +145,11 @@ fun FileExplorerScreen(
     val statusMessage by viewModel.statusMessage.collectAsState()
     val startInFilesByDefault by viewModel.startInFilesByDefault.collectAsState()
     val defaultStartupFolderPath by viewModel.defaultStartupFolderPath.collectAsState()
-    val vmHasStoragePermission by viewModel.hasStoragePermission.collectAsState()
-    val storagePermissionState = rememberStoragePermissionState(
-        onPermissionChanged = { viewModel.refreshStoragePermission() },
-        onPermissionGranted = { viewModel.refreshStoragePermission() }
-    )
-    val hasAllFilesAccess = storagePermissionState.hasPermission && vmHasStoragePermission
+    val currentSafLocation by viewModel.currentSafLocation.collectAsState()
+    val persistedSafFolders by viewModel.persistedSafFolders.collectAsState()
+    val canAccessCurrentLocation = remember(currentSafLocation, currentDir, persistedSafFolders) {
+        currentSafLocation != null || StoragePermissionHelper.isLocalDirectoryReadable(currentDir)
+    }
 
     var isSearching by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
@@ -230,9 +228,96 @@ fun FileExplorerScreen(
     }
     val handleShareItems: (FileItem) -> Unit = { item ->
         val targets = resolveActionTargets(item)
-        val shareableFiles = targets.filter { !it.isDirectory }.map { File(it.path) }
-        if (!FileUtils.shareFiles(context, shareableFiles)) {
+        if (!FileUtils.shareFileItems(context, targets)) {
             Toast.makeText(context, "Không thể chia sẻ tệp đã chọn", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val prepareCompressItems: (List<FileItem>, File, String) -> Unit = { targets, baseDir, baseLabel ->
+        val hasSaf = targets.any { it.uri != null || SafManager.isSafUriString(it.path) }
+        if (!hasSaf) {
+            val files = targets.map { File(it.path) }
+            compressInitialName = if (files.size == 1) {
+                "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip"
+            } else {
+                "${baseLabel.ifEmpty { "archive" }}.zip"
+            }
+            compressInitialDir = files.firstOrNull()?.parentFile ?: baseDir
+            compressTargetFiles = files
+        } else {
+            coroutineScope.launch {
+                val stagingDir = File(context.cacheDir, "saf_archive_staging/${System.currentTimeMillis()}").apply { mkdirs() }
+                val safTree = currentSafLocation?.treeUri
+                val resolved = targets.mapNotNull { target ->
+                    if (target.uri != null || SafManager.isSafUriString(target.path)) {
+                        val uri = target.uri ?: Uri.parse(target.path)
+                        SafManager.copySafDocToLocalDir(
+                            context = context,
+                            treeUri = safTree,
+                            sourceDocUri = uri,
+                            sourceName = target.name,
+                            isDir = target.isDirectory,
+                            targetDir = stagingDir
+                        ).getOrNull()
+                    } else {
+                        File(target.path).takeIf { it.exists() }
+                    }
+                }
+                if (resolved.isNotEmpty()) {
+                    compressInitialName = if (resolved.size == 1) {
+                        "${resolved.first().nameWithoutExtension.ifEmpty { resolved.first().name }}.zip"
+                    } else {
+                        "${baseLabel.ifEmpty { "archive" }}.zip"
+                    }
+                    compressInitialDir = baseDir
+                    compressTargetFiles = resolved
+                } else {
+                    snackbarHostState.showSnackbar("Không thể đọc tệp SAF để nén")
+                }
+            }
+        }
+    }
+    val handleExtractHereItem: (FileItem, File) -> Unit = { item, fallbackDir ->
+        if (item.uri != null || SafManager.isSafUriString(item.path)) {
+            coroutineScope.launch {
+                val uri = item.uri ?: Uri.parse(item.path)
+                val cached = SafManager.materializeSafUriToCache(context, uri, item.name).getOrNull()
+                if (cached != null) {
+                    val writableBase = if (StoragePermissionHelper.isLocalDirectoryReadable(fallbackDir) && fallbackDir.canWrite()) {
+                        fallbackDir
+                    } else {
+                        context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                    }
+                    val out = File(writableBase, cached.nameWithoutExtension.ifEmpty { "extracted" })
+                    viewModel.extractArchiveToDirectory(cached, out) {
+                        extractPasswordInput = ""
+                        extractPasswordPrompt = Pair(cached, out)
+                    }
+                } else {
+                    snackbarHostState.showSnackbar("Không thể đọc tệp nén qua SAF")
+                }
+            }
+        } else {
+            val arc = File(item.path)
+            val out = File(arc.parentFile ?: fallbackDir, arc.nameWithoutExtension)
+            viewModel.extractArchiveToDirectory(arc, out) {
+                extractPasswordInput = ""
+                extractPasswordPrompt = Pair(arc, out)
+            }
+        }
+    }
+    val handleExtractToFolderItem: (FileItem) -> Unit = { item ->
+        if (item.uri != null || SafManager.isSafUriString(item.path)) {
+            coroutineScope.launch {
+                val uri = item.uri ?: Uri.parse(item.path)
+                val cached = SafManager.materializeSafUriToCache(context, uri, item.name).getOrNull()
+                if (cached != null) {
+                    extractFolderPickerTarget = cached
+                } else {
+                    snackbarHostState.showSnackbar("Không thể đọc tệp nén qua SAF")
+                }
+            }
+        } else {
+            extractFolderPickerTarget = File(item.path)
         }
     }
 
@@ -240,7 +325,15 @@ fun FileExplorerScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            viewModel.handleSafUri(uri)
+            viewModel.handleSafUri(uri, openAfterGrant = true)
+        }
+    }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.handlePickedSafFile(uri)
         }
     }
 
@@ -258,9 +351,7 @@ fun FileExplorerScreen(
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
 
     BackHandler {
-        if (drawerState.isOpen) {
-            coroutineScope.launch { drawerState.close() }
-        } else if (isSelectionActive) {
+        if (isSelectionActive) {
             viewModel.clearSelection()
         } else if (isSearching) {
             isSearching = false
@@ -283,12 +374,17 @@ fun FileExplorerScreen(
         }
     }
 
-    val primaryDisplayName = remember(currentDir) {
-        val rootPath = android.os.Environment.getExternalStorageDirectory().absolutePath
-        if (currentDir.absolutePath == rootPath) {
-            android.os.Build.MODEL.ifEmpty { "MNA-AL00" }
+    val primaryDisplayName = remember(currentDir, currentSafLocation) {
+        val safLoc = currentSafLocation
+        if (safLoc != null) {
+            safLoc.displayName
         } else {
-            currentDir.name.ifEmpty { android.os.Build.MODEL.ifEmpty { "MNA-AL00" } }
+            val rootPath = runCatching { android.os.Environment.getExternalStorageDirectory().absolutePath }.getOrNull()
+            if (rootPath != null && currentDir.absolutePath == rootPath) {
+                android.os.Build.MODEL.ifEmpty { "Bộ nhớ" }
+            } else {
+                currentDir.name.ifEmpty { android.os.Build.MODEL.ifEmpty { "Bộ nhớ" } }
+            }
         }
     }
 
@@ -308,144 +404,7 @@ fun FileExplorerScreen(
         if (isDualPane && activePaneIndex == 1) displayedSecondaryItems else displayedItems
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = CharcoalSurface,
-                drawerContentColor = TextPrimary
-            ) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Folder,
-                        contentDescription = null,
-                        tint = Color(0xFFFFB300),
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "FILE MANAGER PRO",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Advanced Data Explorer",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = DocumentsUIDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Home, null, tint = ElectricBlue) },
-                    label = { Text("Trang chủ tổng quan", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        viewModel.navigateTo(ScreenDestination.Home)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Build, null, tint = CyanAccent) },
-                    label = { Text("Công cụ phân tích bộ nhớ", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        viewModel.navigateTo(ScreenDestination.Analyzer)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                HorizontalDivider(color = DocumentsUIDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-                Text(
-                    text = "VỊ TRÍ BỘ NHỚ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    fontWeight = FontWeight.Bold
-                )
-
-                storageVolumes.forEach { vol ->
-                    NavigationDrawerItem(
-                        icon = { Icon(if (vol.isRemovable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, null, tint = if (vol.isRemovable) CyanAccent else Color(0xFFFFB300)) },
-                        label = {
-                            Column {
-                                Text(if (vol.isPrimary) (android.os.Build.MODEL.ifEmpty { vol.name }) else vol.name, color = TextPrimary)
-                                Text(
-                                    "${FileItem.formatBytes(vol.freeBytes)} trống / ${FileItem.formatBytes(vol.totalBytes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted
-                                )
-                            }
-                        },
-                        selected = currentDir.absolutePath == vol.path,
-                        onClick = {
-                            viewModel.openStorageRoot(File(vol.path))
-                            coroutineScope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                }
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.AddCircleOutline, null, tint = ElectricBlue) },
-                    label = { Text("Mở thêm thư mục SAF / USB OTG", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        safLauncher.launch(null)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                HorizontalDivider(color = DocumentsUIDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-                Text(
-                    text = "TÍNH NĂNG NÂNG CAO",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    fontWeight = FontWeight.Bold
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Launch, null, tint = CyanAccent) },
-                    label = { Text("Mở cửa sổ mới (2 ứng dụng độc lập)", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        openNewAppWindow(context, currentDir.absolutePath)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Wifi, null, tint = ColorSuccessGreen) },
-                    label = { Text("Kết nối & Chia sẻ tệp Wi-Fi", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        showConnectionsDialog = true
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-            }
-        }
-    ) {
-        Scaffold(
+    Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 if (isSelectionActive) {
@@ -581,20 +540,21 @@ fun FileExplorerScreen(
                                             }
                                         }
                                     )
-                                    val shareableSelectedFiles = selectedItemsList.filter { !it.isDirectory }.map { File(it.path) }
-                                    if (shareableSelectedFiles.isNotEmpty()) {
+                                    val shareableSelectedItems = selectedItemsList.filter { !it.isDirectory }
+                                    val shareableSelectedFiles = shareableSelectedItems.filter { it.uri == null && !SafManager.isSafUriString(it.path) }.map { File(it.path) }
+                                    if (shareableSelectedItems.isNotEmpty()) {
                                         HorizontalDivider(color = DocumentsUIDivider)
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = if (shareableSelectedFiles.size > 1) "Chia sẻ (${shareableSelectedFiles.size} tệp)" else "Chia sẻ",
+                                                    text = if (shareableSelectedItems.size > 1) "Chia sẻ (${shareableSelectedItems.size} tệp)" else "Chia sẻ",
                                                     color = TextPrimary
                                                 )
                                             },
                                             leadingIcon = { Icon(Icons.Default.Share, null, tint = CyanAccent) },
                                             onClick = {
                                                 showSelectionMoreMenu = false
-                                                if (!FileUtils.shareFiles(context, shareableSelectedFiles)) {
+                                                if (!FileUtils.shareFileItems(context, shareableSelectedItems)) {
                                                     Toast.makeText(context, "Không thể chia sẻ tệp đã chọn", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
@@ -648,10 +608,11 @@ fun FileExplorerScreen(
                 TopAppBar(
                     windowInsets = WindowInsets.statusBars,
                     navigationIcon = {
-                        IconButton(onClick = {
-                            coroutineScope.launch { drawerState.open() }
-                        }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menu ngăn kéo", tint = TextPrimary)
+                        IconButton(
+                            onClick = { viewModel.navigateTo(ScreenDestination.Home) },
+                            modifier = Modifier.testTag("explorer_home_menu_button")
+                        ) {
+                            Icon(Icons.Default.Menu, contentDescription = "Trang chủ tổng quan", tint = TextPrimary)
                         }
                     },
                     title = {
@@ -673,10 +634,16 @@ fun FileExplorerScreen(
                         } else {
                             Column(
                                 modifier = Modifier.clickable {
-                                    coroutineScope.launch { drawerState.open() }
+                                    viewModel.navigateTo(ScreenDestination.Home)
                                 }
                             ) {
-                                val currentTitle = activeCategoryTitle ?: if (currentDir.absolutePath == android.os.Environment.getExternalStorageDirectory().absolutePath) primaryDisplayName else currentDir.name
+                                val currentTitle = activeCategoryTitle ?: when {
+                                    currentSafLocation != null -> currentSafLocation!!.displayName
+                                    else -> {
+                                        val rootPath = runCatching { android.os.Environment.getExternalStorageDirectory().absolutePath }.getOrNull()
+                                        if (rootPath != null && currentDir.absolutePath == rootPath) primaryDisplayName else currentDir.name.ifEmpty { primaryDisplayName }
+                                    }
+                                }
                                 Text(
                                     text = currentTitle,
                                     maxLines = 1,
@@ -687,7 +654,11 @@ fun FileExplorerScreen(
                                     fontSize = 16.sp
                                 )
                                 Text(
-                                    text = if (activeCategoryTitle != null) "Bộ lọc danh mục" else currentDir.absolutePath,
+                                    text = when {
+                                        activeCategoryTitle != null -> "Bộ lọc danh mục"
+                                        currentSafLocation != null -> "Storage Access Framework (SAF)"
+                                        else -> currentDir.absolutePath
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = Color(0xFF64E9FF),
@@ -829,6 +800,30 @@ fun FileExplorerScreen(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Mở thêm thư mục SAF / USB OTG", color = ElectricBlue) },
+                                    leadingIcon = { Icon(Icons.Default.AddCircleOutline, null, tint = ElectricBlue) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        safLauncher.launch(null)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Mở nhanh một tệp (SAF)", color = CyanAccent) },
+                                    leadingIcon = { Icon(Icons.Default.InsertDriveFile, null, tint = CyanAccent) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        openDocumentLauncher.launch(arrayOf("*/*"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Phân tích bộ nhớ & Công cụ", color = CyanGlow) },
+                                    leadingIcon = { Icon(Icons.Default.PieChart, null, tint = CyanGlow) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.openAnalyzerHub()
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Mở cửa sổ mới (2 ứng dụng độc lập)", color = CyanAccent) },
                                     leadingIcon = { Icon(Icons.Default.Launch, null, tint = CyanAccent) },
                                     onClick = {
@@ -842,7 +837,12 @@ fun FileExplorerScreen(
                                     leadingIcon = { Icon(Icons.Default.Refresh, null, tint = CyanAccent) },
                                     onClick = {
                                         showMoreMenu = false
-                                        viewModel.loadDirectory(currentDir)
+                                        val safLoc = currentSafLocation
+                                        if (safLoc != null) {
+                                            viewModel.loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
+                                        } else {
+                                            viewModel.loadDirectory(currentDir)
+                                        }
                                         if (isDualPane) viewModel.loadSecondaryDirectory(secondaryDir)
                                     }
                                 )
@@ -913,11 +913,8 @@ fun FileExplorerScreen(
                             SmallFloatingActionButton(
                                 onClick = {
                                     isFabExpanded = false
-                                    val files = activeDisplayedItems.map { File(it.path) }
-                                    if (files.isNotEmpty()) {
-                                        compressInitialName = if (files.size == 1) "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip" else "${activeDir.name.ifEmpty { "archive" }}.zip"
-                                        compressInitialDir = activeDir
-                                        compressTargetFiles = files
+                                    if (activeDisplayedItems.isNotEmpty()) {
+                                        prepareCompressItems(activeDisplayedItems, activeDir, activeDir.name.ifEmpty { "archive" })
                                     }
                                 },
                                 containerColor = CyanAccent,
@@ -1010,70 +1007,33 @@ fun FileExplorerScreen(
                     }
                 }
 
-                // Bright Breadcrumb Path Bar + Set as Default Startup Folder toggle
+                // Bright Breadcrumb Path Bar (SAF or Local)
                 if (activeCategoryTitle == null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    val safLoc = currentSafLocation
+                    if (safLoc != null) {
+                        SafBreadcrumbsBar(
+                            breadcrumbs = safLoc.breadcrumbs,
+                            onNavigateTo = { viewModel.navigateSafBreadcrumb(it) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                        )
+                    } else {
                         PathBreadcrumbsBar(
                             currentDir = currentDir,
                             onNavigateTo = { viewModel.enterDirectory(it) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = if (isCurrentDirStartupDefault) {
-                                ColorSuccessGreen.copy(alpha = 0.16f)
-                            } else {
-                                Color(0xFF0E223D)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isCurrentDirStartupDefault) {
-                                    ColorSuccessGreen.copy(alpha = 0.7f)
-                                } else {
-                                    Color(0xFF64E9FF).copy(alpha = 0.55f)
-                                }
-                            ),
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .wrapContentWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { viewModel.toggleDefaultStartupFolder(activeDir) }
-                                .testTag("set_default_startup_folder_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isCurrentDirStartupDefault) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
-                                    contentDescription = if (isCurrentDirStartupDefault) "Đang mở mặc định khi khởi động" else "Đặt làm mặc định khi mở ứng dụng",
-                                    tint = if (isCurrentDirStartupDefault) ColorSuccessGreen else Color(0xFFFFDF6B),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (isCurrentDirStartupDefault) "Mặc định" else "Đặt mặc định",
-                                    color = if (isCurrentDirStartupDefault) ColorSuccessGreen else Color(0xFFF3F8FF),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                        )
                     }
                 }
 
-                if (!hasAllFilesAccess) {
+                if (!canAccessCurrentLocation && activeCategoryTitle == null) {
                     Surface(
-                        color = GoldAccent.copy(alpha = 0.12f),
+                        color = ElectricBlue.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1083,36 +1043,36 @@ fun FileExplorerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Security,
+                                imageVector = Icons.Default.FolderShared,
                                 contentDescription = null,
-                                tint = GoldAccent,
+                                tint = ElectricBlue,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Chưa có quyền truy cập toàn bộ bộ nhớ",
+                                    text = "Chọn thư mục qua SAF",
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp
                                 )
                                 Text(
-                                    text = "Cấp quyền All Files Access để đọc và quản lý tệp.",
+                                    text = "Android giới hạn đọc trực tiếp thư mục này. Chọn thư mục qua Storage Access Framework.",
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
-                                onClick = { storagePermissionState.requestPermission() },
-                                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
+                                onClick = { safLauncher.launch(null) },
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("explorer_grant_storage_permission_button")
                             ) {
-                                Text("Cấp quyền", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Chọn SAF", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1169,30 +1129,17 @@ fun FileExplorerScreen(
                                         },
                                         onDelete = handleDeleteItems,
                                         onCompress = { item ->
-                                            val targets = resolveActionTargets(item)
-                                            val files = targets.map { File(it.path) }
-                                            compressInitialName = if (files.size == 1) {
-                                                "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip"
-                                            } else {
-                                                "${currentDir.name.ifEmpty { "archive" }}.zip"
-                                            }
-                                            compressInitialDir = File(item.path).parentFile ?: currentDir
-                                            compressTargetFiles = files
+                                            prepareCompressItems(resolveActionTargets(item), currentDir, currentDir.name.ifEmpty { "archive" })
                                         },
                                         onExtractHere = { item ->
-                                            val arc = File(item.path)
-                                            val out = File(arc.parentFile ?: currentDir, arc.nameWithoutExtension)
-                                            viewModel.extractArchiveToDirectory(arc, out) {
-                                                extractPasswordInput = ""
-                                                extractPasswordPrompt = Pair(arc, out)
-                                            }
+                                            handleExtractHereItem(item, currentDir)
                                         },
                                         onExtractToFolder = { item ->
-                                            extractFolderPickerTarget = File(item.path)
+                                            handleExtractToFolderItem(item)
                                         },
                                         windowInstanceId = windowInstanceId,
-                                        hasStoragePermission = hasAllFilesAccess,
-                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
+                                        hasStoragePermission = canAccessCurrentLocation,
+                                        onRequestStoragePermission = { safLauncher.launch(null) },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1249,30 +1196,17 @@ fun FileExplorerScreen(
                                         },
                                         onDelete = handleDeleteItems,
                                         onCompress = { item ->
-                                            val targets = resolveActionTargets(item)
-                                            val files = targets.map { File(it.path) }
-                                            compressInitialName = if (files.size == 1) {
-                                                "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip"
-                                            } else {
-                                                "${secondaryDir.name.ifEmpty { "archive" }}.zip"
-                                            }
-                                            compressInitialDir = File(item.path).parentFile ?: secondaryDir
-                                            compressTargetFiles = files
+                                            prepareCompressItems(resolveActionTargets(item), secondaryDir, secondaryDir.name.ifEmpty { "archive" })
                                         },
                                         onExtractHere = { item ->
-                                            val arc = File(item.path)
-                                            val out = File(arc.parentFile ?: secondaryDir, arc.nameWithoutExtension)
-                                            viewModel.extractArchiveToDirectory(arc, out) {
-                                                extractPasswordInput = ""
-                                                extractPasswordPrompt = Pair(arc, out)
-                                            }
+                                            handleExtractHereItem(item, secondaryDir)
                                         },
                                         onExtractToFolder = { item ->
-                                            extractFolderPickerTarget = File(item.path)
+                                            handleExtractToFolderItem(item)
                                         },
                                         windowInstanceId = windowInstanceId,
-                                        hasStoragePermission = hasAllFilesAccess,
-                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
+                                        hasStoragePermission = canAccessCurrentLocation,
+                                        onRequestStoragePermission = { safLauncher.launch(null) },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1329,30 +1263,17 @@ fun FileExplorerScreen(
                                         },
                                         onDelete = handleDeleteItems,
                                         onCompress = { item ->
-                                            val targets = resolveActionTargets(item)
-                                            val files = targets.map { File(it.path) }
-                                            compressInitialName = if (files.size == 1) {
-                                                "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip"
-                                            } else {
-                                                "${currentDir.name.ifEmpty { "archive" }}.zip"
-                                            }
-                                            compressInitialDir = File(item.path).parentFile ?: currentDir
-                                            compressTargetFiles = files
+                                            prepareCompressItems(resolveActionTargets(item), currentDir, currentDir.name.ifEmpty { "archive" })
                                         },
                                         onExtractHere = { item ->
-                                            val arc = File(item.path)
-                                            val out = File(arc.parentFile ?: currentDir, arc.nameWithoutExtension)
-                                            viewModel.extractArchiveToDirectory(arc, out) {
-                                                extractPasswordInput = ""
-                                                extractPasswordPrompt = Pair(arc, out)
-                                            }
+                                            handleExtractHereItem(item, currentDir)
                                         },
                                         onExtractToFolder = { item ->
-                                            extractFolderPickerTarget = File(item.path)
+                                            handleExtractToFolderItem(item)
                                         },
                                         windowInstanceId = windowInstanceId,
-                                        hasStoragePermission = hasAllFilesAccess,
-                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
+                                        hasStoragePermission = canAccessCurrentLocation,
+                                        onRequestStoragePermission = { safLauncher.launch(null) },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1409,30 +1330,17 @@ fun FileExplorerScreen(
                                         },
                                         onDelete = handleDeleteItems,
                                         onCompress = { item ->
-                                            val targets = resolveActionTargets(item)
-                                            val files = targets.map { File(it.path) }
-                                            compressInitialName = if (files.size == 1) {
-                                                "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip"
-                                            } else {
-                                                "${secondaryDir.name.ifEmpty { "archive" }}.zip"
-                                            }
-                                            compressInitialDir = File(item.path).parentFile ?: secondaryDir
-                                            compressTargetFiles = files
+                                            prepareCompressItems(resolveActionTargets(item), secondaryDir, secondaryDir.name.ifEmpty { "archive" })
                                         },
                                         onExtractHere = { item ->
-                                            val arc = File(item.path)
-                                            val out = File(arc.parentFile ?: secondaryDir, arc.nameWithoutExtension)
-                                            viewModel.extractArchiveToDirectory(arc, out) {
-                                                extractPasswordInput = ""
-                                                extractPasswordPrompt = Pair(arc, out)
-                                            }
+                                            handleExtractHereItem(item, secondaryDir)
                                         },
                                         onExtractToFolder = { item ->
-                                            extractFolderPickerTarget = File(item.path)
+                                            handleExtractToFolderItem(item)
                                         },
                                         windowInstanceId = windowInstanceId,
-                                        hasStoragePermission = hasAllFilesAccess,
-                                        onRequestStoragePermission = { storagePermissionState.requestPermission() },
+                                        hasStoragePermission = canAccessCurrentLocation,
+                                        onRequestStoragePermission = { safLauncher.launch(null) },
                                         onCrossWindowDrop = { paths, targetDir ->
                                             val validFiles = paths.map(::File).filter { it.exists() }
                                             if (validFiles.isNotEmpty()) {
@@ -1479,30 +1387,17 @@ fun FileExplorerScreen(
                             },
                             onDelete = handleDeleteItems,
                             onCompress = { item ->
-                                val targets = resolveActionTargets(item)
-                                val files = targets.map { File(it.path) }
-                                compressInitialName = if (files.size == 1) {
-                                    "${files.first().nameWithoutExtension.ifEmpty { files.first().name }}.zip"
-                                } else {
-                                    "${currentDir.name.ifEmpty { "archive" }}.zip"
-                                }
-                                compressInitialDir = File(item.path).parentFile ?: currentDir
-                                compressTargetFiles = files
+                                prepareCompressItems(resolveActionTargets(item), currentDir, currentDir.name.ifEmpty { "archive" })
                             },
                             onExtractHere = { item ->
-                                val arc = File(item.path)
-                                val out = File(arc.parentFile ?: currentDir, arc.nameWithoutExtension)
-                                viewModel.extractArchiveToDirectory(arc, out) {
-                                    extractPasswordInput = ""
-                                    extractPasswordPrompt = Pair(arc, out)
-                                }
+                                handleExtractHereItem(item, currentDir)
                             },
                             onExtractToFolder = { item ->
-                                extractFolderPickerTarget = File(item.path)
+                                handleExtractToFolderItem(item)
                             },
                             windowInstanceId = windowInstanceId,
-                            hasStoragePermission = hasAllFilesAccess,
-                            onRequestStoragePermission = { storagePermissionState.requestPermission() },
+                            hasStoragePermission = canAccessCurrentLocation,
+                            onRequestStoragePermission = { safLauncher.launch(null) },
                             onCrossWindowDrop = { paths, targetDir ->
                                 val validFiles = paths.map(::File).filter { it.exists() }
                                 if (validFiles.isNotEmpty()) {
@@ -1555,7 +1450,6 @@ fun FileExplorerScreen(
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -2023,7 +1917,15 @@ fun FileExplorerScreen(
                             onClick = {
                                 isCalculatingInfoHash = true
                                 coroutineScope.launch {
-                                    val hashes = HashUtils.calculateAllHashes(file).getOrDefault(emptyMap())
+                                    val hashes = if (item.uri != null || SafManager.isSafUriString(item.path)) {
+                                        HashUtils.calculateAllHashes(
+                                            context = context,
+                                            uri = item.uri ?: Uri.parse(item.path),
+                                            totalBytesHint = item.size
+                                        ).getOrDefault(emptyMap())
+                                    } else {
+                                        HashUtils.calculateAllHashes(file).getOrDefault(emptyMap())
+                                    }
                                     val md5 = hashes["MD5"] ?: "Lỗi"
                                     val sha256 = hashes["SHA-256"] ?: "Lỗi"
                                     infoHashText = "MD5:\n$md5\n\nSHA-256:\n$sha256"
@@ -2392,18 +2294,59 @@ private fun SubheaderRow(
  * 3. Breadcrumb Path Bar for fast backward folder jumps
  */
 @Composable
+private fun SafBreadcrumbsBar(
+    breadcrumbs: List<Pair<String, Uri>>,
+    onNavigateTo: (Uri) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (breadcrumbs.isNotEmpty()) {
+        Row(
+            modifier = modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            breadcrumbs.forEachIndexed { index, (name, uri) ->
+                val isLast = index == breadcrumbs.size - 1
+                Text(
+                    text = name,
+                    color = if (isLast) Color(0xFFFFDF6B) else Color(0xFF64E9FF),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 13.sp,
+                    fontWeight = if (isLast) FontWeight.Bold else FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onNavigateTo(uri) }
+                        .padding(horizontal = 5.dp, vertical = 6.dp)
+                )
+                if (!isLast) {
+                    Text(
+                        text = "/",
+                        color = Color(0xFFDCE8FF),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PathBreadcrumbsBar(
     currentDir: File,
     onNavigateTo: (File) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val rootPath = android.os.Environment.getExternalStorageDirectory().absolutePath
+    val rootPath = runCatching { android.os.Environment.getExternalStorageDirectory().absolutePath }.getOrNull()
     val segments = remember(currentDir) {
         val list = mutableListOf<File>()
         var curr: File? = currentDir
         while (curr != null) {
             list.add(0, curr)
-            if (curr.absolutePath == rootPath || curr.parentFile == null) break
+            if ((rootPath != null && curr.absolutePath == rootPath) || curr.parentFile == null) break
             curr = curr.parentFile
         }
         list
@@ -2417,7 +2360,11 @@ private fun PathBreadcrumbsBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             segments.forEachIndexed { index, seg ->
-                val name = if (index == 0) (android.os.Build.MODEL.ifEmpty { "Bộ nhớ trong" }) else seg.name
+                val name = if (index == 0 && rootPath != null && seg.absolutePath == rootPath) {
+                    android.os.Build.MODEL.ifEmpty { "Bộ nhớ trong" }
+                } else {
+                    seg.name.ifEmpty { seg.absolutePath }
+                }
                 val isLast = index == segments.size - 1
                 Text(
                     text = name,
@@ -2577,13 +2524,13 @@ private fun PaneContent(
                     Icon(
                         imageVector = when {
                             isPaneDragOver -> Icons.Default.MoveToInbox
-                            !hasStoragePermission -> Icons.Default.LockOpen
+                            !hasStoragePermission -> Icons.Default.FolderShared
                             else -> Icons.Default.FolderOpen
                         },
                         contentDescription = null,
                         tint = when {
                             isPaneDragOver -> CyanAccent
-                            !hasStoragePermission -> GoldAccent
+                            !hasStoragePermission -> ElectricBlue
                             else -> TextMuted
                         },
                         modifier = Modifier.size(54.dp)
@@ -2592,7 +2539,7 @@ private fun PaneContent(
                     Text(
                         text = when {
                             isPaneDragOver -> "Thả vào đây để chọn Cắt / Sao chép / Nén / Giải nén"
-                            !hasStoragePermission -> "Cần cấp quyền truy cập bộ nhớ thiết bị để hiển thị tệp"
+                            !hasStoragePermission -> "Chọn thư mục qua Storage Access Framework (SAF) để duyệt tệp"
                             else -> "Thư mục trống"
                         },
                         color = when {
@@ -2607,15 +2554,15 @@ private fun PaneContent(
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = onRequestStoragePermission,
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("pane_grant_storage_permission_button")
                         ) {
-                            Icon(Icons.Default.Security, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.FolderShared, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Cấp quyền truy cập tệp", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Text("Chọn thư mục (SAF)", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -2652,6 +2599,8 @@ private fun PaneContent(
                             onFocus()
                             if (isSelectionActive) {
                                 onToggleSelect(item)
+                            } else if (item.uri != null || SafManager.isSafUriString(item.path)) {
+                                onOpenFile(item)
                             } else if (item.isDirectory) {
                                 onEnterDir(File(item.path))
                             } else {
@@ -2674,7 +2623,18 @@ private fun PaneContent(
                         onMoveToFolder = { onMoveToFolder(item) },
                         onShare = { onShare(item) },
                         onToggleFavorite = { onToggleFavorite(item) },
-                        onOpenWith = { FileUtils.openWithExternalApp(context, File(item.path)) },
+                        onOpenWith = {
+                            if (item.uri != null || SafManager.isSafUriString(item.path)) {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(item.uri ?: Uri.parse(item.path), item.mimeType)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Mở bằng")) }
+                            } else {
+                                FileUtils.openWithExternalApp(context, File(item.path))
+                            }
+                        },
                         onShowInfo = { onShowInfo(item) },
                         onRename = { onRename(item) },
                         onDelete = { onDelete(item) },
@@ -2714,6 +2674,8 @@ private fun PaneContent(
                             onFocus()
                             if (isSelectionActive) {
                                 onToggleSelect(item)
+                            } else if (item.uri != null || SafManager.isSafUriString(item.path)) {
+                                onOpenFile(item)
                             } else if (item.isDirectory) {
                                 onEnterDir(File(item.path))
                             } else {
@@ -2736,7 +2698,18 @@ private fun PaneContent(
                         onMoveToFolder = { onMoveToFolder(item) },
                         onShare = { onShare(item) },
                         onToggleFavorite = { onToggleFavorite(item) },
-                        onOpenWith = { FileUtils.openWithExternalApp(context, File(item.path)) },
+                        onOpenWith = {
+                            if (item.uri != null || SafManager.isSafUriString(item.path)) {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(item.uri ?: Uri.parse(item.path), item.mimeType)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Mở bằng")) }
+                            } else {
+                                FileUtils.openWithExternalApp(context, File(item.path))
+                            }
+                        },
                         onShowInfo = { onShowInfo(item) },
                         onRename = { onRename(item) },
                         onDelete = { onDelete(item) },

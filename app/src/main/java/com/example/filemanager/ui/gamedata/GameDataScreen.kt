@@ -1,5 +1,8 @@
 package com.example.filemanager.ui.gamedata
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +31,7 @@ import com.example.filemanager.gamedata.GameFileAnalysis
 import com.example.filemanager.model.FileItem
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.utils.FileUtils
+import com.example.filemanager.utils.SafManager
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,6 +49,7 @@ fun GameDataScreen(
     onOpenArchiveViewer: (File) -> Unit,
     onOpenApkInspector: (File) -> Unit
 ) {
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -56,6 +62,49 @@ fun GameDataScreen(
     var activeAnalysis by remember { mutableStateOf<GameFileAnalysis?>(null) }
     var isAnalyzing by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<File?>(null) }
+
+    val safFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isAnalyzing = true
+            coroutineScope.launch {
+                val cached = SafManager.materializeSafUriToCache(context, uri).getOrNull()
+                if (cached != null) {
+                    val res = GameDataExplorer.analyzeGameFile(cached)
+                    if (res.isSuccess) {
+                        activeAnalysis = res.getOrNull()
+                    } else {
+                        openFileByExtension(cached, onOpenApkInspector, onOpenDatabaseViewer, onOpenArchiveViewer, onOpenTextViewer, onOpenHexViewer)
+                    }
+                } else {
+                    snackbarHostState.showSnackbar("Không thể đọc tệp qua SAF")
+                }
+                isAnalyzing = false
+            }
+        }
+    }
+
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            SafManager.takePersistableUriPermission(context, treeUri)
+            isLoading = true
+            coroutineScope.launch {
+                val collected = SafManager.collectSafFilesRecursive(context, treeUri, maxDepth = 4, maxFiles = 250)
+                val staged = withContext(Dispatchers.IO) {
+                    collected.filter { sf ->
+                        GameDataExplorer.isGameFile(File(sf.name))
+                    }.mapNotNull { sf ->
+                        SafManager.materializeSafUriToCache(context, sf.uri, sf.name).getOrNull()
+                    }.sortedByDescending { it.length() }
+                }
+                gameFiles = staged
+                isLoading = false
+            }
+        }
+    }
 
     val filterChips = listOf(
         "Tất cả",
@@ -142,6 +191,18 @@ fun GameDataScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { safFileLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.InsertDriveFile, contentDescription = "Chọn tệp SAF", tint = ElectricBlue)
+                    }
+                    IconButton(
+                        onClick = { safFolderLauncher.launch(null) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.FolderShared, contentDescription = "Quét thư mục SAF", tint = CyanAccent)
+                    }
                     IconButton(
                         onClick = {
                             isSearchActive = !isSearchActive
@@ -233,10 +294,30 @@ fun GameDataScreen(
 
                     if (filtered.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Icon(Icons.Default.SportsEsports, contentDescription = null, tint = VioletGlow, modifier = Modifier.size(56.dp))
-                                Spacer(modifier = Modifier.height(12.dp))
                                 Text("Không tìm thấy tệp game phù hợp", color = TextSecondary, fontSize = 14.sp)
+                                Button(
+                                    onClick = { safFileLauncher.launch(arrayOf("*/*")) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.InsertDriveFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Chọn tệp game qua SAF", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { safFolderLauncher.launch(null) },
+                                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.FolderShared, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Quét thư mục game (SAF)", color = CyanAccent, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     } else {

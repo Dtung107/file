@@ -1,9 +1,12 @@
 package com.example.filemanager.utils
 
+import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
 import java.security.MessageDigest
 
 object HashUtils {
@@ -48,36 +51,55 @@ object HashUtils {
         onProgress: ((progress: Float) -> Unit)? = null
     ): Result<Map<String, String>> = withContext(Dispatchers.IO) {
         try {
-            val md5 = MessageDigest.getInstance("MD5")
-            val sha1 = MessageDigest.getInstance("SHA-1")
-            val sha256 = MessageDigest.getInstance("SHA-256")
-
-            val totalBytes = file.length()
-            var processedBytes = 0L
-
             FileInputStream(file).use { fis ->
-                val buffer = ByteArray(64 * 1024)
-                var bytesRead: Int
-                while (fis.read(buffer).also { bytesRead = it } != -1) {
-                    md5.update(buffer, 0, bytesRead)
-                    sha1.update(buffer, 0, bytesRead)
-                    sha256.update(buffer, 0, bytesRead)
-                    processedBytes += bytesRead
-                    if (totalBytes > 0 && onProgress != null) {
-                        onProgress((processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
-                    }
-                }
+                calculateAllHashesFromStream(fis, file.length(), onProgress)
             }
-
-            val result = mapOf(
-                "MD5" to md5.digest().joinToString("") { "%02x".format(it) },
-                "SHA-1" to sha1.digest().joinToString("") { "%02x".format(it) },
-                "SHA-256" to sha256.digest().joinToString("") { "%02x".format(it) }
-            )
-            Result.success(result)
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun calculateAllHashes(
+        context: Context,
+        uri: Uri,
+        totalBytesHint: Long = 0L,
+        onProgress: ((progress: Float) -> Unit)? = null
+    ): Result<Map<String, String>> = withContext(Dispatchers.IO) {
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                calculateAllHashesFromStream(input, totalBytesHint, onProgress)
+            } ?: Result.failure(IllegalStateException("Không thể mở luồng đọc tệp SAF"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun calculateAllHashesFromStream(
+        input: InputStream,
+        totalBytes: Long,
+        onProgress: ((progress: Float) -> Unit)?
+    ): Result<Map<String, String>> {
+        val md5 = MessageDigest.getInstance("MD5")
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        var processedBytes = 0L
+        val buffer = ByteArray(64 * 1024)
+        var bytesRead: Int
+        while (input.read(buffer).also { bytesRead = it } != -1) {
+            md5.update(buffer, 0, bytesRead)
+            sha1.update(buffer, 0, bytesRead)
+            sha256.update(buffer, 0, bytesRead)
+            processedBytes += bytesRead
+            if (totalBytes > 0 && onProgress != null) {
+                onProgress((processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+            }
+        }
+        val result = mapOf(
+            "MD5" to md5.digest().joinToString("") { "%02x".format(it) },
+            "SHA-1" to sha1.digest().joinToString("") { "%02x".format(it) },
+            "SHA-256" to sha256.digest().joinToString("") { "%02x".format(it) }
+        )
+        return Result.success(result)
     }
 
     suspend fun compareFiles(
