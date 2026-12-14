@@ -1,11 +1,7 @@
 package com.example.filemanager.ui.analyzer
 
-import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,7 +39,6 @@ import com.example.filemanager.model.FileItem
 import com.example.filemanager.model.FileType
 import com.example.filemanager.ui.components.PremiumSectionHeader
 import com.example.filemanager.utils.FileUtils
-import com.example.filemanager.utils.SafManager
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,8 +61,7 @@ data class AnalyzedStorageFile(
     val lastModified: Long,
     val parentFolderPath: String,
     val relativeFolderLabel: String,
-    val memoryGuideBreadcrumbs: String,
-    val safUri: Uri? = null
+    val memoryGuideBreadcrumbs: String
 )
 
 data class CategoryFolderBucket(
@@ -90,8 +84,7 @@ data class StorageScanSnapshot(
     val totalFiles: Int,
     val totalBytes: Long,
     val scannedFolders: Int,
-    val categories: List<StorageCategorySummary>,
-    val safTreeUri: Uri? = null
+    val categories: List<StorageCategorySummary>
 )
 
 fun storageCategoryMeta(type: FileType): StorageCategoryMeta = when (type) {
@@ -317,86 +310,6 @@ fun scanStorageDirectory(
     )
 }
 
-suspend fun scanSafStorageTree(
-    context: Context,
-    treeUri: Uri,
-    fallbackRoot: File,
-    includeHidden: Boolean = false
-): StorageScanSnapshot = withContext(Dispatchers.IO) {
-    val rootDocUri = SafManager.buildTreeRootDocumentUri(treeUri)
-    val rootLabel = SafManager.queryDocumentDisplayName(context, rootDocUri) ?: "Thư mục SAF"
-    val collected = SafManager.collectSafFilesRecursive(
-        context = context,
-        treeUri = treeUri,
-        folderDocUri = rootDocUri,
-        includeHidden = includeHidden,
-        maxDepth = 6,
-        maxFiles = 800
-    )
-
-    val grouped = mutableMapOf<FileType, MutableList<AnalyzedStorageFile>>()
-    val folderPaths = mutableSetOf<String>()
-    var totalBytes = 0L
-
-    for (sf in collected) {
-        val ext = FileUtils.getExtension(sf.name)
-        val detectedType = FileUtils.detectFileTypeByExtension(ext).let {
-            if (it == FileType.FOLDER) FileType.UNKNOWN else it
-        }
-        val relFolder = sf.relativeFolderPath
-        folderPaths.add(relFolder)
-        val breadcrumbs = "$rootLabel › ${relFolder.replace("/", " › ")}"
-        grouped.getOrPut(detectedType) { mutableListOf() }.add(
-            AnalyzedStorageFile(
-                file = File(relFolder, sf.name),
-                fileType = detectedType,
-                size = sf.size,
-                lastModified = sf.lastModified,
-                parentFolderPath = relFolder,
-                relativeFolderLabel = relFolder,
-                memoryGuideBreadcrumbs = breadcrumbs,
-                safUri = sf.uri
-            )
-        )
-        totalBytes += sf.size
-    }
-
-    val summaries = grouped.entries.map { (type, rawFiles) ->
-        val sortedFiles = rawFiles.sortedWith(
-            compareByDescending<AnalyzedStorageFile> { it.size }.thenBy { it.file.name.lowercase() }
-        )
-        val catBytes = sortedFiles.sumOf { it.size }
-        val buckets = sortedFiles
-            .groupBy { it.parentFolderPath }
-            .map { (folderPath, bucketFiles) ->
-                CategoryFolderBucket(
-                    folderPath = folderPath,
-                    relativeLabel = bucketFiles.first().relativeFolderLabel,
-                    fileCount = bucketFiles.size,
-                    totalBytes = bucketFiles.sumOf { it.size }
-                )
-            }
-            .sortedByDescending { it.totalBytes }
-
-        StorageCategorySummary(
-            meta = storageCategoryMeta(type),
-            files = sortedFiles,
-            totalBytes = catBytes,
-            folderBuckets = buckets
-        )
-    }.sortedWith(compareByDescending<StorageCategorySummary> { it.totalBytes }.thenByDescending { it.files.size })
-
-    StorageScanSnapshot(
-        root = fallbackRoot,
-        rootDisplayLabel = "$rootLabel (SAF)",
-        totalFiles = collected.size,
-        totalBytes = totalBytes,
-        scannedFolders = folderPaths.size.coerceAtLeast(1),
-        categories = summaries,
-        safTreeUri = treeUri
-    )
-}
-
 @Composable
 internal fun StorageAnalyzerSubView(
     currentDirectory: File,
@@ -408,9 +321,9 @@ internal fun StorageAnalyzerSubView(
     cachedSnapshot: StorageScanSnapshot? = null,
     onSnapshotUpdated: ((StorageScanSnapshot) -> Unit)? = null,
     selectedFolderPath: String? = null,
-    onSelectedFolderPathChange: ((String?) -> Unit)? = null
+    onSelectedFolderPathChange: ((String?) -> Unit)? = null,
+    refreshTrigger: Int = 0
 ) {
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val scanRoot = remember(currentDirectory) {
         if (currentDirectory.exists() && currentDirectory.isDirectory) {
@@ -421,9 +334,8 @@ internal fun StorageAnalyzerSubView(
     }
 
     var includeHidden by remember { mutableStateOf(false) }
-    var activeSafTreeUri by remember { mutableStateOf<Uri?>(cachedSnapshot?.safTreeUri) }
     val matchingCached = remember(cachedSnapshot, scanRoot) {
-        cachedSnapshot?.takeIf { it.safTreeUri != null || it.root.absolutePath == scanRoot.absolutePath }
+        cachedSnapshot?.takeIf { it.root.absolutePath == scanRoot.absolutePath }
     }
     var isScanning by remember(scanRoot) { mutableStateOf(matchingCached == null) }
     var localSnapshot by remember(scanRoot) {
@@ -449,43 +361,37 @@ internal fun StorageAnalyzerSubView(
         }
     }
 
-    fun runScan(safUriOverride: Uri? = activeSafTreeUri) {
-        isScanning = true
+    fun runScan(silent: Boolean = false) {
+        if (!silent) {
+            isScanning = true
+        }
         coroutineScope.launch {
-            val result = if (safUriOverride != null) {
-                scanSafStorageTree(
-                    context = context,
-                    treeUri = safUriOverride,
-                    fallbackRoot = scanRoot,
-                    includeHidden = includeHidden
-                )
-            } else {
-                withContext(Dispatchers.IO) {
-                    scanStorageDirectory(root = scanRoot, maxDepth = 8, includeHidden = includeHidden)
-                }
+            val result = withContext(Dispatchers.IO) {
+                scanStorageDirectory(root = scanRoot, maxDepth = 8, includeHidden = includeHidden)
             }
             localSnapshot = result
             onSnapshotUpdated?.invoke(result)
-            isScanning = false
+            if (!silent) {
+                isScanning = false
+            }
         }
     }
 
-    val safFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            SafManager.takePersistableUriPermission(context, uri)
-            activeSafTreeUri = uri
-            runScan(uri)
-        }
-    }
-
-    LaunchedEffect(scanRoot, includeHidden) {
+    LaunchedEffect(matchingCached) {
         if (matchingCached != null && !includeHidden) {
             localSnapshot = matchingCached
             isScanning = false
+        }
+    }
+
+    LaunchedEffect(scanRoot, includeHidden, refreshTrigger) {
+        if (refreshTrigger > 0) {
+            runScan(silent = localSnapshot.totalFiles > 0 || localSnapshot.categories.isNotEmpty())
+        } else if (matchingCached != null && !includeHidden) {
+            localSnapshot = matchingCached
+            isScanning = false
         } else {
-            runScan(activeSafTreeUri)
+            runScan(silent = false)
         }
     }
 
@@ -519,8 +425,7 @@ internal fun StorageAnalyzerSubView(
             onToggleHidden = {
                 includeHidden = !includeHidden
             },
-            onRefresh = { runScan(activeSafTreeUri) },
-            onPickSafFolder = { safFolderLauncher.launch(null) },
+            onRefresh = { runScan() },
             onSelectCategory = {
                 updateFolderPath(null)
                 onSelectCategory(it)
@@ -537,7 +442,6 @@ private fun StorageCategoryOverview(
     includeHidden: Boolean,
     onToggleHidden: () -> Unit,
     onRefresh: () -> Unit,
-    onPickSafFolder: () -> Unit,
     onSelectCategory: (FileType) -> Unit,
     onOpenRootInExplorer: () -> Unit
 ) {
@@ -615,117 +519,99 @@ private fun StorageCategoryOverview(
                                 color = TextMuted,
                                 fontSize = 10.5.sp
                             )
+                            Text(
+                                text = snapshot.root.absolutePath,
+                                color = CyanGlow,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Mở thư mục gốc",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = snapshot.safTreeUri?.toString() ?: snapshot.root.absolutePath,
-                        color = CyanGlow,
-                        fontFamily = FontFamily.Monospace,
+                        text = "Chọn từng thẻ bên dưới để xem danh sách tệp.",
+                        color = TextSecondary,
                         fontSize = 11.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilterChip(
+                        selected = includeHidden,
+                        onClick = onToggleHidden,
+                        label = {
+                            Text(
+                                text = if (includeHidden) "Ẩn (.) Đang bật" else "Hiện mục ẩn (.)",
+                                fontSize = 11.sp
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VioletGlow.copy(alpha = 0.22f),
+                            selectedLabelColor = TextPrimary
+                        )
                     )
                 }
-                Icon(
-                    Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = "Mở thư mục gốc",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = onPickSafFolder,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("storage_analyzer_pick_saf_button")
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (isScanning) {
+            Surface(
+                color = CharcoalSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.FolderShared, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Quét thư mục (SAF)", color = ElectricBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-            FilterChip(
-                selected = includeHidden,
-                onClick = onToggleHidden,
-                label = {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = if (includeHidden) "Ẩn (.) Đang bật" else "Hiện mục ẩn (.)",
-                        fontSize = 11.sp
+                        text = "Đang quét toàn bộ thư mục và phân loại tệp...",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
                     )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = VioletGlow.copy(alpha = 0.22f),
-                    selectedLabelColor = TextPrimary
-                )
-            )
-        }
-    }
-}
-
-Spacer(modifier = Modifier.height(12.dp))
-
-if (isScanning) {
-    Surface(
-        color = CharcoalSurface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Đang quét toàn bộ thư mục và phân loại tệp...",
-                color = TextPrimary,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp
-            )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CyanAccent)
-        }
-    }
-} else if (snapshot.categories.isEmpty()) {
-    Surface(
-        color = CharcoalSurface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(Icons.Default.FolderOff, contentDescription = null, tint = TextMuted, modifier = Modifier.size(34.dp))
-            Text(
-                text = "Chưa tìm thấy tệp nào trong thư mục này",
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
-            Text(
-                text = "Chọn một thư mục thiết bị qua Storage Access Framework (SAF) để phân tích dung lượng.",
-                color = TextSecondary,
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Button(
-                onClick = onPickSafFolder,
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.FolderShared, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Chọn thư mục qua SAF", fontWeight = FontWeight.Bold)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CyanAccent)
+                }
             }
-        }
-    }
+        } else if (snapshot.categories.isEmpty()) {
+            Surface(
+                color = CharcoalSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.FolderOff, contentDescription = null, tint = TextMuted, modifier = Modifier.size(34.dp))
+                    Text(
+                        text = "Chưa tìm thấy tệp nào trong thư mục này",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "Hãy kiểm tra quyền truy cập toàn bộ bộ nhớ hoặc nhấn nút quét lại ở góc trên.",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
         } else {
             val total = snapshot.totalBytes.coerceAtLeast(1L)
             LazyColumn(
@@ -876,26 +762,9 @@ private fun CategoryFilesDetailView(
     onOpenFolderInExplorer: (File) -> Unit,
     snackbarHostState: SnackbarHostState
 ) {
-    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     val accent = summary.meta.accentColor
-
-    val openAnalyzedFile: (AnalyzedStorageFile) -> Unit = { item ->
-        val safUri = item.safUri
-        if (safUri != null) {
-            coroutineScope.launch {
-                val cached = SafManager.materializeSafUriToCache(context, safUri, item.file.name).getOrNull()
-                if (cached != null) {
-                    onOpenFile(cached)
-                } else {
-                    snackbarHostState.showSnackbar("Không thể đọc tệp SAF")
-                }
-            }
-        } else {
-            onOpenFile(item.file)
-        }
-    }
 
     var searchQuery by remember(summary.meta.type) { mutableStateOf("") }
     var detailInfoItem by remember { mutableStateOf<AnalyzedStorageFile?>(null) }
@@ -1062,8 +931,8 @@ private fun CategoryFilesDetailView(
                 }
             }
         } else if (summary.meta.type == FileType.IMAGE) {
-            // Pure 3-column thumbnail grid: show ONLY thumbnail + 3-dot corner menu.
-            // All path details, "Mở tệp", "Mở thư mục", "Sao chép" live inside the 3-dot menu.
+            // Pure 3-column thumbnail grid: show ONLY clean image thumbnails.
+            // Tapping a thumbnail opens MediaViewerScreen where the 3-dot menu (info, folder, copy, delete) lives.
             val chunkedImages = filteredFiles.chunked(3)
             items(
                 items = chunkedImages,
@@ -1076,18 +945,8 @@ private fun CategoryFilesDetailView(
                     rowItems.forEach { item ->
                         ImageThumbnailGridTile(
                             item = item,
-                            accent = accent,
                             modifier = Modifier.weight(1f),
-                            onOpenFile = { openAnalyzedFile(item) },
-                            onOpenFolder = { onOpenFolderInExplorer(item.file.parentFile ?: snapshot.root) },
-                            onCopyPath = {
-                                val pathText = item.safUri?.toString() ?: item.file.absolutePath
-                                clipboardManager.setText(AnnotatedString(pathText))
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Đã sao chép đường dẫn: ${item.file.name}")
-                                }
-                            },
-                            onShowDetails = { detailInfoItem = item }
+                            onOpenFile = { onOpenFile(item.file) }
                         )
                     }
                     repeat(3 - rowItems.size) {
@@ -1098,15 +957,14 @@ private fun CategoryFilesDetailView(
         } else {
             // Compact minimal rows for all other categories:
             // Show only icon thumbnail + concise name/size + 3-dot menu button.
-            items(filteredFiles, key = { it.safUri?.toString() ?: it.file.absolutePath }) { item ->
+            items(filteredFiles, key = { it.file.absolutePath }) { item ->
                 CompactCategoryFileRow(
                     item = item,
                     meta = summary.meta,
-                    onOpenFile = { openAnalyzedFile(item) },
+                    onOpenFile = { onOpenFile(item.file) },
                     onOpenFolder = { onOpenFolderInExplorer(item.file.parentFile ?: snapshot.root) },
                     onCopyPath = {
-                        val pathText = item.safUri?.toString() ?: item.file.absolutePath
-                        clipboardManager.setText(AnnotatedString(pathText))
+                        clipboardManager.setText(AnnotatedString(item.file.absolutePath))
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar("Đã sao chép đường dẫn: ${item.file.name}")
                         }
@@ -1170,7 +1028,7 @@ private fun CategoryFilesDetailView(
                         OutlinedButton(
                             onClick = {
                                 detailInfoItem = null
-                                openAnalyzedFile(info)
+                                onOpenFile(info.file)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -1220,15 +1078,10 @@ private fun CategoryFilesDetailView(
 @Composable
 private fun ImageThumbnailGridTile(
     item: AnalyzedStorageFile,
-    accent: Color,
     modifier: Modifier = Modifier,
-    onOpenFile: () -> Unit,
-    onOpenFolder: () -> Unit,
-    onCopyPath: () -> Unit,
-    onShowDetails: () -> Unit
+    onOpenFile: () -> Unit
 ) {
     val context = LocalContext.current
-    var menuExpanded by remember { mutableStateOf(false) }
 
     Surface(
         color = CharcoalSurface,
@@ -1240,58 +1093,15 @@ private fun ImageThumbnailGridTile(
             .clickable(onClick = onOpenFile)
             .testTag("analyzer_image_tile_${item.file.name}")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(item.safUri ?: item.file)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = item.file.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // 3-dot overflow menu button in top-right corner
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(2.dp)
-            ) {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("analyzer_item_more_${item.file.name}")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ObsidianDeep.copy(alpha = 0.78f),
-                        border = BorderStroke(0.8.dp, CharcoalSurfaceHighlight),
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "Tùy chọn ${item.file.name}",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                AnalyzerItemActionMenu(
-                    expanded = menuExpanded,
-                    onDismiss = { menuExpanded = false },
-                    item = item,
-                    accent = accent,
-                    onOpenFile = onOpenFile,
-                    onOpenFolder = onOpenFolder,
-                    onCopyPath = onCopyPath,
-                    onShowDetails = onShowDetails
-                )
-            }
-        }
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(item.file)
+                .crossfade(true)
+                .build(),
+            contentDescription = item.file.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

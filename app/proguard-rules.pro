@@ -1,21 +1,21 @@
-# ProGuard / R8 release rules for File Manager Pro
+# Add project specific ProGuard rules here.
+# You can control the set of applied configuration files using the
+# proguardFiles setting in build.gradle.
+#
+# For more details, see
+#   http://developer.android.com/guide/developing/tools/proguard.html
 
-# Preserve stack trace line numbers (de-obfuscated via mapping.txt in Play Console)
--keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute SourceFile
+# If your project uses WebView with JS, uncomment the following
+# and specify the fully qualified class name to the JavaScript interface
+# class:
+#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
+#   public *;
+#}
 
-# Keep JNI native methods and classes for Zstandard (zstd-jni)
--keep class com.github.luben.zstd.** { *; }
--dontwarn com.github.luben.zstd.**
+# Uncomment this to preserve the line number information for
+# debugging stack traces.
+#-keepattributes SourceFile,LineNumberTable
 
-# Keep archive & compression library internals used reflectively
--keep class net.lingala.zip4j.** { *; }
--keep class org.apache.commons.compress.** { *; }
--keep class org.tukaani.xz.** { *; }
--dontwarn org.apache.commons.compress.**
--dontwarn org.tukaani.xz.**
--dontwarn java.lang.instrument.**
--dontwarn javax.naming.**
--dontwarn org.bouncycastle.**
--dontwarn org.brotli.**
--dontwarn com.github.luben.**
+# If you keep the line number information, uncomment this to
+# hide the original source file name.
+#-renamesourcefileattribute SourceFile

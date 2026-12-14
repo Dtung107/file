@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.filemanager.model.FileItem
+import com.example.filemanager.ui.extensions.openExternalUrl
 import com.example.filemanager.utils.FileUtils
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -668,7 +669,7 @@ fun QuickShareDialog(
                                                 Text("Chép URL", color = TextPrimary, fontSize = 11.sp)
                                             }
                                             OutlinedButton(
-                                                onClick = { FileUtils.openExternalUrl(context, state.shareUrl) },
+                                                onClick = { openExternalUrl(context, state.shareUrl) },
                                                 shape = RoundedCornerShape(8.dp),
                                                 border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -758,7 +759,7 @@ fun QuickShareDialog(
                                         border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.35f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { FileUtils.openExternalUrl(context, peer.url) }
+                                            .clickable { openExternalUrl(context, peer.url) }
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(10.dp),

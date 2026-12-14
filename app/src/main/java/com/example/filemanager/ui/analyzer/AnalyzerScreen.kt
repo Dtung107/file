@@ -1,9 +1,6 @@
 package com.example.filemanager.ui.analyzer
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -31,13 +27,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.filemanager.gamedata.GameDataExplorer
 import com.example.filemanager.model.FileItem
-import com.example.filemanager.model.FileType
 import com.example.filemanager.ui.components.DarkPremiumBackdrop
 import com.example.filemanager.ui.components.PremiumFeatureCard
 import com.example.filemanager.ui.components.PremiumSectionHeader
 import com.example.filemanager.utils.FileUtils
 import com.example.filemanager.utils.HashUtils
-import com.example.filemanager.utils.SafManager
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,52 +64,18 @@ fun AnalyzerScreen(
     onOpenHexViewer: (File) -> Unit,
     onOpenApkInspector: (File) -> Unit = {},
     onOpenDatabaseViewer: (File) -> Unit = {},
-    onOpenGameData: () -> Unit = {},
-    onOpenFile: (File) -> Unit = {},
-    onOpenFolderInExplorer: (File) -> Unit = {},
-    activeSubView: ActiveToolView? = null,
-    onActiveSubViewChange: ((ActiveToolView) -> Unit)? = null,
-    selectedStorageCategory: FileType? = null,
-    onSelectedStorageCategoryChange: ((FileType?) -> Unit)? = null,
-    selectedFolderPath: String? = null,
-    onSelectedFolderPathChange: ((String?) -> Unit)? = null,
-    cachedStorageSnapshot: StorageScanSnapshot? = null,
-    onStorageSnapshotUpdated: ((StorageScanSnapshot) -> Unit)? = null
+    onOpenGameData: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    var internalSubView by remember { mutableStateOf<ActiveToolView>(ActiveToolView.None) }
-    var internalSelectedCategory by remember { mutableStateOf<FileType?>(null) }
+    var activeSubView by remember { mutableStateOf<ActiveToolView>(ActiveToolView.None) }
 
-    val currentSubView = activeSubView ?: internalSubView
-    val currentCategory = if (onSelectedStorageCategoryChange != null) selectedStorageCategory else internalSelectedCategory
-
-    val updateSubView: (ActiveToolView) -> Unit = { target ->
-        if (onActiveSubViewChange != null) {
-            onActiveSubViewChange(target)
-        } else {
-            internalSubView = target
-        }
-    }
-    val updateCategory: (FileType?) -> Unit = { target ->
-        if (onSelectedStorageCategoryChange != null) {
-            onSelectedStorageCategoryChange(target)
-        } else {
-            internalSelectedCategory = target
-        }
-    }
-
-    BackHandler(enabled = currentSubView != ActiveToolView.None) {
-        if (currentSubView == ActiveToolView.StorageAnalyzer && currentCategory != null) {
-            updateCategory(null)
-        } else {
-            updateCategory(null)
-            updateSubView(ActiveToolView.None)
-        }
+    BackHandler(enabled = activeSubView != ActiveToolView.None) {
+        activeSubView = ActiveToolView.None
     }
 
     val tools = remember {
         listOf(
-            ToolItemDef("storage", "Phân tích bộ nhớ", "Thống kê dung lượng, xem tệp theo thẻ & đường dẫn chi tiết", Icons.Default.PieChart, CyanAccent),
+            ToolItemDef("storage", "Phân tích bộ nhớ", "Thống kê dung lượng theo danh mục tệp", Icons.Default.PieChart, CyanAccent),
             ToolItemDef("apk", "Trình kiểm tra APK", "Phân tích package, version, permissions, signatures", Icons.Default.Android, ColorSuccessGreen),
             ToolItemDef("db", "Trình xem Database", "Duyệt bảng, cấu trúc schema và truy vấn SQLite", Icons.Default.Storage, GoldAccent),
             ToolItemDef("hex", "Trình xem Hex", "Xem và chỉnh sửa nhị phân chi tiết từng byte", Icons.Default.Code, CyanGlow),
@@ -130,16 +90,9 @@ fun AnalyzerScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    val titleText = when (currentSubView) {
+                    val titleText = when (activeSubView) {
                         ActiveToolView.None -> "Công cụ kỹ thuật"
-                        ActiveToolView.StorageAnalyzer -> {
-                            if (currentCategory != null) {
-                                val meta = storageCategoryMeta(currentCategory)
-                                "${meta.title} (${meta.code})"
-                            } else {
-                                "Phân tích bộ nhớ"
-                            }
-                        }
+                        ActiveToolView.StorageAnalyzer -> "Phân tích bộ nhớ"
                         ActiveToolView.HashAndCompare -> "Tính toán & so sánh Hash"
                         ActiveToolView.DuplicateFinder -> "Tìm tệp trùng lặp"
                         ActiveToolView.ApkPicker -> "Chọn APK kiểm tra"
@@ -150,19 +103,14 @@ fun AnalyzerScreen(
                         text = titleText,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        style = MaterialTheme.typography.titleMedium
                     )
                 },
                 navigationIcon = {
                     IconButton(
                         onClick = {
-                            if (currentSubView == ActiveToolView.StorageAnalyzer && currentCategory != null) {
-                                updateCategory(null)
-                            } else if (currentSubView != ActiveToolView.None) {
-                                updateCategory(null)
-                                updateSubView(ActiveToolView.None)
+                            if (activeSubView != ActiveToolView.None) {
+                                activeSubView = ActiveToolView.None
                             } else {
                                 onBack()
                             }
@@ -180,7 +128,7 @@ fun AnalyzerScreen(
         DarkPremiumBackdrop(
             modifier = Modifier.padding(padding)
         ) {
-            when (currentSubView) {
+            when (activeSubView) {
                 ActiveToolView.None -> {
                     LazyColumn(
                         modifier = Modifier
@@ -203,17 +151,13 @@ fun AnalyzerScreen(
                                 accentColor = item.iconTint
                             ) {
                                 when (item.id) {
-                                    "storage" -> {
-                                        updateCategory(null)
-                                        onSelectedFolderPathChange?.invoke(null)
-                                        updateSubView(ActiveToolView.StorageAnalyzer)
-                                    }
-                                    "apk" -> updateSubView(ActiveToolView.ApkPicker)
-                                    "db" -> updateSubView(ActiveToolView.DatabasePicker)
-                                    "hex" -> updateSubView(ActiveToolView.HexPicker)
+                                    "storage" -> activeSubView = ActiveToolView.StorageAnalyzer
+                                    "apk" -> activeSubView = ActiveToolView.ApkPicker
+                                    "db" -> activeSubView = ActiveToolView.DatabasePicker
+                                    "hex" -> activeSubView = ActiveToolView.HexPicker
                                     "game" -> onOpenGameData()
-                                    "hash" -> updateSubView(ActiveToolView.HashAndCompare)
-                                    "duplicates" -> updateSubView(ActiveToolView.DuplicateFinder)
+                                    "hash" -> activeSubView = ActiveToolView.HashAndCompare
+                                    "duplicates" -> activeSubView = ActiveToolView.DuplicateFinder
                                 }
                             }
                         }
@@ -221,18 +165,7 @@ fun AnalyzerScreen(
                 }
 
                 ActiveToolView.StorageAnalyzer -> {
-                    StorageAnalyzerSubView(
-                        currentDirectory = currentDirectory,
-                        selectedCategory = currentCategory,
-                        onSelectCategory = { updateCategory(it) },
-                        onOpenFile = onOpenFile,
-                        onOpenFolderInExplorer = onOpenFolderInExplorer,
-                        snackbarHostState = snackbarHostState,
-                        cachedSnapshot = cachedStorageSnapshot,
-                        onSnapshotUpdated = onStorageSnapshotUpdated,
-                        selectedFolderPath = selectedFolderPath,
-                        onSelectedFolderPathChange = onSelectedFolderPathChange
-                    )
+                    StorageAnalyzerSubView(currentDirectory = currentDirectory)
                 }
 
                 ActiveToolView.HashAndCompare -> {
@@ -284,31 +217,92 @@ fun AnalyzerScreen(
 }
 
 @Composable
-private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: SnackbarHostState) {
-    val context = LocalContext.current
+private fun StorageAnalyzerSubView(currentDirectory: File) {
     val coroutineScope = rememberCoroutineScope()
-    val clipboardManager = LocalClipboardManager.current
-    var selectedFile by remember { mutableStateOf<File?>(null) }
-    var selectedSafUri by remember { mutableStateOf<Uri?>(null) }
-    var selectedSafMeta by remember { mutableStateOf<SafManager.SafDocumentMeta?>(null) }
-    var hashProgress by remember { mutableFloatStateOf(0f) }
-    var isCalculating by remember { mutableStateOf(false) }
-    var calculatedHashes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var storageBreakdown by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var isAnalyzing by remember { mutableStateOf(false) }
 
-    val safFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            selectedFile = null
-            selectedSafUri = uri
-            calculatedHashes = emptyMap()
-            coroutineScope.launch {
-                selectedSafMeta = withContext(Dispatchers.IO) {
-                    SafManager.querySingleDocumentInfo(context, uri)
+    fun runScan() {
+        isAnalyzing = true
+        coroutineScope.launch {
+            val map = withContext(Dispatchers.IO) {
+                val stats = mutableMapOf<String, Long>()
+                fun scan(dir: File, depth: Int) {
+                    if (depth > 2) return
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isDirectory) {
+                            if (!f.name.startsWith(".")) scan(f, depth + 1)
+                        } else {
+                            val type = FileUtils.detectFileType(f).name
+                            stats[type] = (stats[type] ?: 0L) + f.length()
+                        }
+                    }
+                }
+                scan(currentDirectory, 0)
+                stats
+            }
+            storageBreakdown = map
+            isAnalyzing = false
+        }
+    }
+
+    LaunchedEffect(currentDirectory) {
+        runScan()
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text(
+            "Dung lượng theo loại tệp trong: ${currentDirectory.name}",
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (isAnalyzing) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CyanAccent)
+        } else {
+            val total = storageBreakdown.values.sum().coerceAtLeast(1L)
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(storageBreakdown.toList().sortedByDescending { it.second }) { (category, bytes) ->
+                    val percent = (bytes.toFloat() / total.toFloat())
+                    Surface(
+                        color = CharcoalSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CharcoalSurfaceHighlight),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(category, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                                Text("${FileItem.formatBytes(bytes)} (${(percent * 100).toInt()}%)", color = CyanAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { percent },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = CyanAccent,
+                                trackColor = CharcoalSurfaceHighlight
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: SnackbarHostState) {
+    val coroutineScope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
+    var selectedFile by remember { mutableStateOf<File?>(null) }
+    var hashProgress by remember { mutableFloatStateOf(0f) }
+    var isCalculating by remember { mutableStateOf(false) }
+    var calculatedHashes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     val fileList = remember(currentDirectory) {
         currentDirectory.listFiles()?.filter { it.isFile } ?: emptyList()
@@ -316,45 +310,7 @@ private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: Sna
 
     LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            OutlinedButton(
-                onClick = { safFileLauncher.launch(arrayOf("*/*")) },
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Chọn tệp bất kỳ qua SAF", color = CyanAccent, fontWeight = FontWeight.SemiBold)
-            }
-
-            if (selectedSafUri != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = CyanAccent.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = selectedSafMeta?.displayName ?: selectedSafUri.toString(),
-                            color = TextPrimary,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 13.sp
-                        )
-                        Text(FileItem.formatBytes(selectedSafMeta?.size ?: 0L), color = TextMuted, fontSize = 11.sp)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Text("Hoặc chọn tệp trong thư mục hiện tại:", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Chọn tệp tính mã băm (MD5, SHA-1, SHA-256):", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Spacer(modifier = Modifier.height(6.dp))
 
             if (fileList.isEmpty()) {
@@ -362,7 +318,7 @@ private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: Sna
             } else {
                 LazyColumn(modifier = Modifier.heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(fileList) { f ->
-                        val isSelected = f == selectedFile && selectedSafUri == null
+                        val isSelected = f == selectedFile
                         Surface(
                             color = if (isSelected) CyanAccent.copy(alpha = 0.16f) else CharcoalSurface,
                             shape = RoundedCornerShape(10.dp),
@@ -371,8 +327,6 @@ private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: Sna
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    selectedSafUri = null
-                                    selectedSafMeta = null
                                     selectedFile = f
                                     calculatedHashes = emptyMap()
                                 }
@@ -389,23 +343,14 @@ private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: Sna
             }
         }
 
-        if (selectedFile != null || selectedSafUri != null) {
+        if (selectedFile != null) {
             item {
                 Button(
                     onClick = {
+                        val f = selectedFile ?: return@Button
                         isCalculating = true
                         coroutineScope.launch {
-                            val safUri = selectedSafUri
-                            val res = if (safUri != null) {
-                                HashUtils.calculateAllHashes(
-                                    context = context,
-                                    uri = safUri,
-                                    totalBytesHint = selectedSafMeta?.size ?: 0L
-                                ) { p -> hashProgress = p }
-                            } else {
-                                val f = selectedFile!!
-                                HashUtils.calculateAllHashes(f) { p -> hashProgress = p }
-                            }
+                            val res = HashUtils.calculateAllHashes(f) { p -> hashProgress = p }
                             if (res.isSuccess) {
                                 calculatedHashes = res.getOrNull() ?: emptyMap()
                             } else {
@@ -464,90 +409,43 @@ private fun HashAndCompareSubView(currentDirectory: File, snackbarHostState: Sna
 
 @Composable
 private fun DuplicateFinderSubView(currentDirectory: File) {
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var duplicateGroups by remember { mutableStateOf<Map<String, List<Pair<String, Long>>>>(emptyMap()) }
+    var duplicateMap by remember { mutableStateOf<Map<String, List<File>>>(emptyMap()) }
     var isScanning by remember { mutableStateOf(false) }
 
-    val safTreeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            SafManager.takePersistableUriPermission(context, treeUri)
-            isScanning = true
-            coroutineScope.launch {
-                val safFiles = SafManager.collectSafFilesRecursive(context, treeUri, maxDepth = 5, maxFiles = 300)
-                val grouped = withContext(Dispatchers.IO) {
-                    val bySize = safFiles.groupBy { it.size }.filterValues { it.size > 1 }
-                    val byHash = mutableMapOf<String, MutableList<Pair<String, Long>>>()
-                    for ((size, group) in bySize) {
-                        for (sf in group) {
-                            val sha = HashUtils.calculateAllHashes(context, sf.uri, size)
-                                .getOrNull()?.get("SHA-256") ?: continue
-                            byHash.getOrPut(sha) { mutableListOf() }.add(sf.name to sf.size)
-                        }
-                    }
-                    byHash.filterValues { it.size > 1 }
-                }
-                duplicateGroups = grouped
-                isScanning = false
-            }
-        }
-    }
-
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Tìm tệp trùng lặp trong thư mục hiện tại hoặc qua SAF:", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("Tìm tệp trùng lặp trong thư mục hiện tại:", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = {
-                    isScanning = true
-                    coroutineScope.launch {
-                        val files = withContext(Dispatchers.IO) {
-                            currentDirectory.listFiles()?.filter { it.isFile } ?: emptyList()
-                        }
-                        val map = withContext(Dispatchers.IO) {
-                            GameDataExplorer.findDuplicatesByHash(files)
-                                .mapValues { (_, list) -> list.map { it.name to it.length() } }
-                        }
-                        duplicateGroups = map
-                        isScanning = false
+        Button(
+            onClick = {
+                isScanning = true
+                coroutineScope.launch {
+                    val files = withContext(Dispatchers.IO) {
+                        currentDirectory.listFiles()?.filter { it.isFile } ?: emptyList()
                     }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
-                enabled = !isScanning
-            ) {
-                Text(if (isScanning) "Đang quét..." else "Quét thư mục", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-            }
-
-            OutlinedButton(
-                onClick = { safTreeLauncher.launch(null) },
-                enabled = !isScanning,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Default.FolderShared, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Quét SAF", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-            }
+                    val map = withContext(Dispatchers.IO) {
+                        GameDataExplorer.findDuplicatesByHash(files)
+                    }
+                    duplicateMap = map
+                    isScanning = false
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent),
+            enabled = !isScanning
+        ) {
+            Text(if (isScanning) "Đang quét mã SHA-256..." else "Quét tệp trùng lặp", color = Color.Black, fontWeight = FontWeight.Bold)
         }
 
         if (isScanning) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GoldAccent)
-        } else if (duplicateGroups.isNotEmpty()) {
-            Text("Phát hiện ${duplicateGroups.size} nhóm tệp giống hệt nhau:", color = TextPrimary, fontSize = 13.sp)
+        } else if (duplicateMap.isNotEmpty()) {
+            Text("Phát hiện ${duplicateMap.size} nhóm tệp giống hệt nhau:", color = TextPrimary, fontSize = 13.sp)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                duplicateGroups.forEach { (hash, files) ->
+                duplicateMap.forEach { (hash, files) ->
                     item {
                         Surface(
                             color = CharcoalSurface,
@@ -558,8 +456,8 @@ private fun DuplicateFinderSubView(currentDirectory: File) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text("SHA-256: ${hash.take(16)}...", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = CyanAccent)
                                 Spacer(modifier = Modifier.height(4.dp))
-                                files.forEach { (name, size) ->
-                                    Text("• $name (${FileItem.formatBytes(size)})", color = TextPrimary, fontSize = 12.sp)
+                                files.forEach { f ->
+                                    Text("• ${f.name} (${FileItem.formatBytes(f.length())})", color = TextPrimary, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -580,62 +478,30 @@ private fun FilePickerSubView(
     accentColor: Color,
     onFileSelected: (File) -> Unit
 ) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val safPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val cached = SafManager.materializeSafUriToCache(context, uri).getOrNull()
-                if (cached != null) {
-                    onFileSelected(cached)
-                }
-            }
-        }
-    }
-
     val files = remember(currentDirectory) {
         currentDirectory.listFiles()?.filter(filter) ?: emptyList()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedButton(
-            onClick = { safPickerLauncher.launch(arrayOf("*/*")) },
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .heightIn(min = 48.dp)
-        ) {
-            Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Chọn tệp từ thiết bị qua SAF", color = accentColor, fontWeight = FontWeight.SemiBold)
+    if (files.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(emptyMsg, color = TextMuted, fontSize = 13.sp)
         }
-
-        if (files.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(emptyMsg, color = TextMuted, fontSize = 13.sp)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                contentPadding = PaddingValues(vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(files) { f ->
-                    PremiumFeatureCard(
-                        title = f.name,
-                        subtitle = "${FileItem.formatBytes(f.length())} • ${FileItem.formatDate(f.lastModified())}",
-                        icon = Icons.AutoMirrored.Filled.InsertDriveFile,
-                        accentColor = accentColor
-                    ) {
-                        onFileSelected(f)
-                    }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            contentPadding = PaddingValues(vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(files) { f ->
+                PremiumFeatureCard(
+                    title = f.name,
+                    subtitle = "${FileItem.formatBytes(f.length())} • ${FileItem.formatDate(f.lastModified())}",
+                    icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                    accentColor = accentColor
+                ) {
+                    onFileSelected(f)
                 }
             }
         }

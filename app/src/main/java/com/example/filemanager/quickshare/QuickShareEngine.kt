@@ -326,14 +326,11 @@ object QuickShareEngine {
     }
 
     private fun resolveQuickShareInboxDir(context: Context): File {
-        val externalDownloads = runCatching {
-            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        }.getOrNull()
-        val candidate = when {
-            externalDownloads != null && (externalDownloads.exists() || externalDownloads.mkdirs()) && externalDownloads.canWrite() -> {
-                File(externalDownloads, "QuickShare")
-            }
-            else -> File(context.filesDir, "QuickShare")
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val candidate = if (downloads != null && (downloads.exists() || downloads.mkdirs()) && downloads.canWrite()) {
+            File(downloads, "QuickShare")
+        } else {
+            File(context.filesDir, "QuickShare")
         }
         candidate.mkdirs()
         return candidate

@@ -9,9 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.filemanager.archive.ArchiveCompressionConfig
 import com.example.filemanager.archive.ArchiveManager
 import com.example.filemanager.archive.ArchivePasswordRequiredException
+import com.example.filemanager.extensions.GitHubApkPushManager
+import com.example.filemanager.extensions.PrefsGitHubTokenStorage
 import com.example.filemanager.model.*
-import com.example.filemanager.ui.analyzer.ActiveToolView
-import com.example.filemanager.ui.analyzer.StorageScanSnapshot
 import com.example.filemanager.utils.CrossWindowTransferBus
 import com.example.filemanager.utils.CrossWindowTransferEvent
 import com.example.filemanager.utils.FileOperations
@@ -36,6 +36,7 @@ sealed class ScreenDestination {
     data object Files : ScreenDestination()
     data object GameData : ScreenDestination()
     data object Analyzer : ScreenDestination()
+    data object SourcePackage : ScreenDestination()
     data object Settings : ScreenDestination()
     data class TextViewer(val file: File) : ScreenDestination()
     data class ApkInspector(val file: File) : ScreenDestination()
@@ -56,16 +57,11 @@ enum class AppOrientationMode(val label: String) {
     LANDSCAPE("Xoay ngang")
 }
 
-data class SafLocation(
-    val treeUri: Uri,
-    val currentDocUri: Uri,
-    val displayName: String,
-    val breadcrumbs: List<Pair<String, Uri>>
-)
-
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("file_manager_pro_prefs", Context.MODE_PRIVATE)
+
+    val gitHubPushManager = GitHubApkPushManager(PrefsGitHubTokenStorage(application))
 
     private val _startInFilesByDefault = MutableStateFlow(prefs.getBoolean("start_in_files_by_default", false))
     val startInFilesByDefault: StateFlow<Boolean> = _startInFilesByDefault.asStateFlow()
@@ -73,21 +69,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _defaultStartupFolderPath = MutableStateFlow<String?>(prefs.getString("default_startup_folder_path", null))
     val defaultStartupFolderPath: StateFlow<String?> = _defaultStartupFolderPath.asStateFlow()
 
-    private fun safeExternalStorageRoot(): File {
-        return runCatching { Environment.getExternalStorageDirectory() }
-            .getOrNull()
-            ?: getApplication<Application>().filesDir
-    }
-
-    private fun safeDownloadsDir(): File {
-        val downloads = runCatching {
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        }.getOrNull()
-        return downloads?.takeIf { it.exists() && it.canRead() } ?: safeExternalStorageRoot()
-    }
-
     private fun resolveInitialStartupDirectory(): File {
-        val defaultRoot = safeExternalStorageRoot()
+        val defaultRoot = Environment.getExternalStorageDirectory()
         if (!prefs.getBoolean("start_in_files_by_default", false)) return defaultRoot
         val savedPath = prefs.getString("default_startup_folder_path", null)
         return savedPath?.let { File(it) }?.takeIf { it.exists() && it.isDirectory && it.canRead() } ?: defaultRoot
@@ -102,32 +85,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var primaryLoadJob: Job? = null
     private var secondaryLoadJob: Job? = null
 
-    // Analyzer navigation & cached scan state (preserved across viewer/explorer roundtrips)
-    private val _analyzerSubView = MutableStateFlow<ActiveToolView>(ActiveToolView.None)
-    val analyzerSubView: StateFlow<ActiveToolView> = _analyzerSubView.asStateFlow()
-
-    private val _analyzerSelectedCategory = MutableStateFlow<FileType?>(null)
-    val analyzerSelectedCategory: StateFlow<FileType?> = _analyzerSelectedCategory.asStateFlow()
-
-    private val _analyzerSelectedFolderPath = MutableStateFlow<String?>(null)
-    val analyzerSelectedFolderPath: StateFlow<String?> = _analyzerSelectedFolderPath.asStateFlow()
-
-    private val _analyzerStorageSnapshot = MutableStateFlow<StorageScanSnapshot?>(null)
-    val analyzerStorageSnapshot: StateFlow<StorageScanSnapshot?> = _analyzerStorageSnapshot.asStateFlow()
-
-    // Primary Pane Directory & Backstack (Local + SAF)
+    // Primary Pane Directory & Backstack
     private val _currentDirectory = MutableStateFlow<File>(resolveInitialStartupDirectory())
     val currentDirectory: StateFlow<File> = _currentDirectory.asStateFlow()
 
     private val _directoryBackStack = mutableListOf<File>()
-
-    private val _persistedSafFolders = MutableStateFlow<List<SafManager.SafFolderEntry>>(emptyList())
-    val persistedSafFolders: StateFlow<List<SafManager.SafFolderEntry>> = _persistedSafFolders.asStateFlow()
-
-    private val _currentSafLocation = MutableStateFlow<SafLocation?>(null)
-    val currentSafLocation: StateFlow<SafLocation?> = _currentSafLocation.asStateFlow()
-
-    private val _safBackStack = mutableListOf<Uri>()
 
     private val _activeCategoryTitle = MutableStateFlow<String?>(null)
     val activeCategoryTitle: StateFlow<String?> = _activeCategoryTitle.asStateFlow()
@@ -145,7 +107,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _dualPaneSplit = MutableStateFlow(DualPaneSplit.VERTICAL)
     val dualPaneSplit: StateFlow<DualPaneSplit> = _dualPaneSplit.asStateFlow()
 
-    private val _secondaryDirectory = MutableStateFlow<File>(safeDownloadsDir())
+    private val _secondaryDirectory = MutableStateFlow<File>(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            ?.takeIf { it.exists() && it.canRead() } ?: Environment.getExternalStorageDirectory()
+    )
     val secondaryDirectory: StateFlow<File> = _secondaryDirectory.asStateFlow()
 
     private val _secondaryFileItems = MutableStateFlow<List<FileItem>>(emptyList())
@@ -204,17 +169,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private val _hasStoragePermission = MutableStateFlow(StoragePermissionHelper.hasSafAccess(application))
+    private val _hasStoragePermission = MutableStateFlow(StoragePermissionHelper.hasAllFilesAccess(application))
     val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
 
     init {
-        runCatching {
-            application.deleteSharedPreferences("file_manager_github_ext_prefs")
-        }
         if (_currentScreen.value is ScreenDestination.Files) {
             _navigationHistory.add(ScreenDestination.Home)
         }
-        refreshSafFolders()
         refreshStorageVolumes()
         loadDirectory(_currentDirectory.value)
         viewModelScope.launch {
@@ -324,34 +285,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openAnalyzerHub() {
-        _analyzerSubView.value = ActiveToolView.None
-        _analyzerSelectedCategory.value = null
-        _analyzerSelectedFolderPath.value = null
-        navigateTo(ScreenDestination.Analyzer)
-    }
-
-    fun setAnalyzerSubView(subView: ActiveToolView) {
-        _analyzerSubView.value = subView
-        if (subView != ActiveToolView.StorageAnalyzer) {
-            _analyzerSelectedCategory.value = null
-            _analyzerSelectedFolderPath.value = null
-        }
-    }
-
-    fun setAnalyzerSelectedCategory(category: FileType?) {
-        _analyzerSelectedCategory.value = category
-        _analyzerSelectedFolderPath.value = null
-    }
-
-    fun setAnalyzerSelectedFolderPath(folderPath: String?) {
-        _analyzerSelectedFolderPath.value = folderPath
-    }
-
-    fun updateAnalyzerStorageSnapshot(snapshot: StorageScanSnapshot) {
-        _analyzerStorageSnapshot.value = snapshot
-    }
-
     /**
      * Proper Back navigation:
      * When inside Files (Internal Storage), retraces folder-by-folder in exact reverse order
@@ -364,29 +297,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_searchQuery.value.isNotBlank()) {
                 _searchQuery.value = ""
                 return true
-            }
-
-            val safLoc = _currentSafLocation.value
-            if (safLoc != null) {
-                if (_safBackStack.isNotEmpty()) {
-                    val prevDoc = _safBackStack.removeAt(_safBackStack.size - 1)
-                    loadSafDirectory(safLoc.treeUri, prevDoc, preserveSelection = _isMultiSelectMode.value)
-                    return true
-                }
-                val parentSafDoc = SafManager.getParentSafDocumentUri(safLoc.treeUri, safLoc.currentDocUri)
-                if (parentSafDoc != null && parentSafDoc != safLoc.currentDocUri) {
-                    loadSafDirectory(safLoc.treeUri, parentSafDoc, preserveSelection = _isMultiSelectMode.value)
-                    return true
-                }
-                if (_isMultiSelectMode.value) {
-                    clearSelection()
-                    return true
-                }
-                if (_navigationHistory.isNotEmpty()) {
-                    _currentScreen.value = _navigationHistory.removeAt(_navigationHistory.size - 1)
-                    return true
-                }
-                return false
             }
 
             // Pop folder backstack in primary pane (retraces exact folder path entered, preserving selection across directories when in selection mode!)
@@ -404,7 +314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // If backstack is empty, check if current directory is a child of root storage
             val parent = _currentDirectory.value.parentFile
-            val internalRoot = safeExternalStorageRoot()
+            val internalRoot = Environment.getExternalStorageDirectory()
             if (parent != null && parent.canRead() && _currentDirectory.value.absolutePath != internalRoot.absolutePath) {
                 loadDirectory(parent, preserveSelection = _isMultiSelectMode.value)
                 return true
@@ -437,24 +347,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_searchQuery.value.isNotBlank()) return true
             if (_isMultiSelectMode.value) return true
             if (_activeCategoryTitle.value != null) return true
-            val safLoc = _currentSafLocation.value
-            if (safLoc != null) {
-                if (_safBackStack.isNotEmpty()) return true
-                val parentSafDoc = SafManager.getParentSafDocumentUri(safLoc.treeUri, safLoc.currentDocUri)
-                if (parentSafDoc != null && parentSafDoc != safLoc.currentDocUri) return true
-                return _navigationHistory.isNotEmpty()
-            }
             if (_directoryBackStack.isNotEmpty()) return true
             val parent = _currentDirectory.value.parentFile
-            val internalRoot = safeExternalStorageRoot()
+            val internalRoot = Environment.getExternalStorageDirectory()
             if (parent != null && parent.canRead() && _currentDirectory.value.absolutePath != internalRoot.absolutePath) return true
             return _navigationHistory.isNotEmpty()
         }
         return _currentScreen.value !is ScreenDestination.Home
-    }
-
-    fun refreshSafFolders() {
-        _persistedSafFolders.value = SafManager.getPersistedSafFolders(getApplication())
     }
 
     fun refreshStorageVolumes() {
@@ -467,95 +366,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshStoragePermission(): Boolean {
-        refreshSafFolders()
-        val granted = StoragePermissionHelper.hasSafAccess(getApplication())
+        val granted = StoragePermissionHelper.hasAllFilesAccess(getApplication())
+        val wasGranted = _hasStoragePermission.value
         _hasStoragePermission.value = granted
+        if (granted && (!wasGranted || _fileItems.value.isEmpty())) {
+            refreshStorageVolumes()
+            loadDirectory(_currentDirectory.value)
+            if (_isDualPaneMode.value) {
+                loadSecondaryDirectory(_secondaryDirectory.value)
+            }
+        }
         return granted
     }
 
     fun openStorageRoot(directory: File) {
         _directoryBackStack.clear()
-        _safBackStack.clear()
-        _currentSafLocation.value = null
         _activeCategoryTitle.value = null
         loadDirectory(directory, preserveSelection = _isMultiSelectMode.value)
         navigateTo(ScreenDestination.Files)
-    }
-
-    fun openSafRoot(entry: SafManager.SafFolderEntry) {
-        _directoryBackStack.clear()
-        _safBackStack.clear()
-        _activeCategoryTitle.value = null
-        loadSafDirectory(entry.treeUri, entry.rootDocUri, preserveSelection = _isMultiSelectMode.value)
-        navigateTo(ScreenDestination.Files)
-    }
-
-    fun loadSafDirectory(
-        treeUri: Uri,
-        docUri: Uri,
-        preserveSelection: Boolean = false
-    ) {
-        primaryLoadJob?.cancel()
-        _isLoading.value = true
-        _activeCategoryTitle.value = null
-        if (!preserveSelection) {
-            _selectedItems.value = emptySet()
-            _isMultiSelectMode.value = false
-        }
-
-        val showHidden = _showHiddenFiles.value
-        val favorites = _favorites.value
-        val sortOption = _sortOption.value
-        val context = getApplication<Application>()
-
-        primaryLoadJob = viewModelScope.launch {
-            val (items, crumbs, displayName) = withContext(Dispatchers.IO) {
-                val rawItems = SafManager.listSafDirectory(context, treeUri, docUri, showHidden, favorites)
-                val sorted = sortFileList(rawItems, sortOption)
-                val breadcrumbs = SafManager.getSafBreadcrumbs(context, treeUri, docUri)
-                val title = breadcrumbs.lastOrNull()?.first
-                    ?: SafManager.queryDocumentDisplayName(context, docUri)
-                    ?: "Thư mục SAF"
-                Triple(sorted, breadcrumbs, title)
-            }
-            _currentSafLocation.value = SafLocation(
-                treeUri = treeUri,
-                currentDocUri = docUri,
-                displayName = displayName,
-                breadcrumbs = crumbs
-            )
-            _fileItems.value = items
-            _isLoading.value = false
-        }
-    }
-
-    fun enterSafDirectory(docUri: Uri) {
-        val currentSaf = _currentSafLocation.value ?: return
-        if (currentSaf.currentDocUri != docUri) {
-            _safBackStack.add(currentSaf.currentDocUri)
-        }
-        loadSafDirectory(currentSaf.treeUri, docUri, preserveSelection = _isMultiSelectMode.value)
-    }
-
-    fun navigateSafBreadcrumb(docUri: Uri) {
-        val currentSaf = _currentSafLocation.value ?: return
-        if (currentSaf.currentDocUri == docUri) return
-        val existingIdx = _safBackStack.indexOf(docUri)
-        if (existingIdx >= 0) {
-            while (_safBackStack.size > existingIdx) {
-                _safBackStack.removeAt(_safBackStack.size - 1)
-            }
-        } else {
-            _safBackStack.add(currentSaf.currentDocUri)
-        }
-        loadSafDirectory(currentSaf.treeUri, docUri, preserveSelection = _isMultiSelectMode.value)
     }
 
     /**
      * Enters a directory and records the previous directory in backstack
      */
     fun enterDirectory(directory: File) {
-        _currentSafLocation.value = null
         if (_currentDirectory.value.absolutePath != directory.absolutePath) {
             _directoryBackStack.add(_currentDirectory.value)
         }
@@ -575,25 +409,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedItems.value = emptySet()
         _isMultiSelectMode.value = false
         _directoryBackStack.clear()
-        _safBackStack.clear()
-        _currentSafLocation.value = null
         navigateTo(ScreenDestination.Files)
 
         viewModelScope.launch {
             val items = withContext(Dispatchers.IO) {
                 val list = mutableListOf<FileItem>()
-                val app = getApplication<Application>()
-                val candidateDirs = listOfNotNull(
-                    app.filesDir,
-                    app.getExternalFilesDir(null),
-                    runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }.getOrNull(),
-                    runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS) }.getOrNull(),
-                    runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES) }.getOrNull(),
-                    runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM) }.getOrNull(),
-                    runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC) }.getOrNull(),
-                    runCatching { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES) }.getOrNull(),
-                    runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
-                ).filter { it.exists() && it.canRead() }.distinctBy { it.absolutePath }
+                val root = Environment.getExternalStorageDirectory()
+                val candidateDirs = listOf(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                    root
+                ).filter { it != null && it.exists() && it.canRead() }
 
                 val seenPaths = mutableSetOf<String>()
                 fun scan(dir: File, depth: Int) {
@@ -619,7 +449,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         extension = ext,
                                         childCount = 0,
                                         isReadable = true,
-                                        isWritable = f.canWrite()
+                                        isWritable = true
                                     )
                                 )
                             }
@@ -629,45 +459,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 for (dir in candidateDirs) {
                     scan(dir, 0)
-                }
-
-                // Also include files from persisted SAF folders
-                val safEntries = SafManager.getPersistedSafFolders(app)
-                for (entry in safEntries) {
-                    if (list.size >= 300) break
-                    val safFiles = SafManager.collectSafFilesRecursive(
-                        context = app,
-                        treeUri = entry.treeUri,
-                        folderDocUri = entry.rootDocUri,
-                        includeHidden = _showHiddenFiles.value,
-                        maxDepth = 4,
-                        maxFiles = 200
-                    )
-                    for (sf in safFiles) {
-                        if (list.size >= 300) break
-                        val uriStr = sf.uri.toString()
-                        if (!seenPaths.add(uriStr)) continue
-                        val ext = FileUtils.getExtension(sf.name)
-                        if (FileUtils.detectFileTypeByExtension(ext) == fileType) {
-                            list.add(
-                                FileItem(
-                                    name = sf.name,
-                                    path = uriStr,
-                                    uri = sf.uri,
-                                    size = sf.size,
-                                    lastModified = sf.lastModified,
-                                    isDirectory = false,
-                                    isFavorite = _favorites.value.contains(uriStr),
-                                    fileType = fileType,
-                                    mimeType = sf.mimeType,
-                                    extension = ext,
-                                    childCount = 0,
-                                    isReadable = true,
-                                    isWritable = entry.isWritable
-                                )
-                            )
-                        }
-                    }
                 }
                 sortFileList(list, _sortOption.value)
             }
@@ -782,7 +573,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadDirectory(directory: File, preserveSelection: Boolean = false) {
         primaryLoadJob?.cancel()
-        _currentSafLocation.value = null
         _isLoading.value = true
         _activeCategoryTitle.value = null
         if (!preserveSelection) {
@@ -1038,12 +828,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val newShow = !_showHiddenFiles.value
         _showHiddenFiles.value = newShow
         prefs.edit().putBoolean("show_hidden_files", newShow).apply()
-        val safLoc = _currentSafLocation.value
-        if (safLoc != null) {
-            loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-        } else {
-            loadDirectory(_currentDirectory.value)
-        }
+        loadDirectory(_currentDirectory.value)
         if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
     }
 
@@ -1151,38 +936,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var successCount = 0
             var skippedCount = 0
             val succeededPaths = mutableListOf<String>()
-            val app = getApplication<Application>()
-            val safLoc = _currentSafLocation.value
 
             withContext(Dispatchers.IO) {
                 targetDir.mkdirs()
                 val targetCanonical = runCatching { targetDir.canonicalPath }.getOrDefault(targetDir.absolutePath)
 
                 items.forEachIndexed { index, item ->
+                    val src = File(item.path)
                     _operationProgress.value = _operationProgress.value.copy(
                         currentFileIndex = index + 1,
                         currentFileName = item.name,
                         progress = (index + 1).toFloat() / items.size.toFloat()
                     )
-                    if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                        val srcUri = item.uri ?: Uri.parse(item.path)
-                        val res = SafManager.copySafDocToLocalDir(
-                            context = app,
-                            treeUri = safLoc?.treeUri,
-                            sourceDocUri = srcUri,
-                            sourceName = item.name,
-                            isDir = item.isDirectory,
-                            targetDir = targetDir
-                        )
-                        if (res.isSuccess) {
-                            if (isMove) SafManager.deleteSafDocument(app, srcUri)
-                            successCount++
-                            succeededPaths.add(item.path)
-                        }
-                        return@forEachIndexed
-                    }
-
-                    val src = File(item.path)
                     if (!src.exists()) return@forEachIndexed
 
                     val srcCanonical = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
@@ -1217,11 +982,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val verb = if (isMove) "Đã di chuyển" else "Đã sao chép"
                     val skipNote = if (skippedCount > 0) " (bỏ qua $skippedCount mục trùng/lồng)" else ""
                     _statusMessage.value = "$verb $successCount/${items.size} mục vào $targetName$skipNote"
-                    if (safLoc != null) {
-                        loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                    } else {
-                        loadDirectory(_currentDirectory.value)
-                    }
+                    loadDirectory(_currentDirectory.value)
                     if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
                     CrossWindowTransferBus.emit(
                         CrossWindowTransferEvent(
@@ -1264,7 +1025,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pasteClipboard(targetDirectory: File = _currentDirectory.value) {
         val clip = _clipboard.value ?: return
-        val safTarget = if (targetDirectory == _currentDirectory.value) _currentSafLocation.value else null
         viewModelScope.launch {
             _operationProgress.value = OperationProgress(
                 isRunning = true,
@@ -1274,109 +1034,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             var successCount = 0
             var skippedSameOrNested = 0
-            val app = getApplication<Application>()
             withContext(Dispatchers.IO) {
-                if (safTarget != null) {
-                    clip.items.forEachIndexed { index, item ->
-                        _operationProgress.value = _operationProgress.value.copy(
-                            currentFileIndex = index + 1,
-                            currentFileName = item.name,
-                            progress = if (clip.items.isNotEmpty()) (index + 1).toFloat() / clip.items.size.toFloat() else 1f
-                        )
-                        val res = if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                            val srcUri = item.uri ?: Uri.parse(item.path)
-                            if (srcUri == safTarget.currentDocUri) {
-                                skippedSameOrNested++
-                                Result.failure(IllegalArgumentException("Same directory"))
-                            } else {
-                                val copyRes = SafManager.copySafDocToSafDir(
-                                    context = app,
-                                    sourceTreeUri = _currentSafLocation.value?.treeUri,
-                                    sourceDocUri = srcUri,
-                                    sourceName = item.name,
-                                    isDir = item.isDirectory,
-                                    mimeType = item.mimeType,
-                                    targetDirUri = safTarget.currentDocUri
-                                )
-                                if (copyRes.isSuccess && clip.action == ClipboardAction.CUT) {
-                                    SafManager.deleteSafDocument(app, srcUri)
-                                }
-                                copyRes
-                            }
-                        } else {
-                            val src = File(item.path)
-                            if (!src.exists()) return@forEachIndexed
-                            val copyRes = SafManager.copyLocalFileOrDirToSaf(app, src, safTarget.currentDocUri)
-                            if (copyRes.isSuccess && clip.action == ClipboardAction.CUT) {
-                                FileOperations.deleteRecursively(src)
-                            }
-                            copyRes
-                        }
-                        if (res.isSuccess) successCount++
+                targetDirectory.mkdirs()
+                val targetCanonical = runCatching { targetDirectory.canonicalPath }.getOrDefault(targetDirectory.absolutePath)
+                clip.items.forEachIndexed { index, item ->
+                    _operationProgress.value = _operationProgress.value.copy(
+                        currentFileIndex = index + 1,
+                        currentFileName = item.name,
+                        progress = if (clip.items.isNotEmpty()) (index + 1).toFloat() / clip.items.size.toFloat() else 1f
+                    )
+                    val src = File(item.path)
+                    if (!src.exists()) return@forEachIndexed
+                    val srcCanonical = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
+                    val srcParentCanonical = runCatching { src.parentFile?.canonicalPath }.getOrNull()
+
+                    if (src.isDirectory && (targetCanonical == srcCanonical || targetCanonical.startsWith(srcCanonical + File.separator))) {
+                        skippedSameOrNested++
+                        return@forEachIndexed
                     }
-                } else {
-                    targetDirectory.mkdirs()
-                    val targetCanonical = runCatching { targetDirectory.canonicalPath }.getOrDefault(targetDirectory.absolutePath)
-                    clip.items.forEachIndexed { index, item ->
-                        _operationProgress.value = _operationProgress.value.copy(
-                            currentFileIndex = index + 1,
-                            currentFileName = item.name,
-                            progress = if (clip.items.isNotEmpty()) (index + 1).toFloat() / clip.items.size.toFloat() else 1f
-                        )
-                        if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                            val srcUri = item.uri ?: Uri.parse(item.path)
-                            val res = SafManager.copySafDocToLocalDir(
-                                context = app,
-                                treeUri = _currentSafLocation.value?.treeUri,
-                                sourceDocUri = srcUri,
-                                sourceName = item.name,
-                                isDir = item.isDirectory,
-                                targetDir = targetDirectory
-                            )
-                            if (res.isSuccess) {
-                                if (clip.action == ClipboardAction.CUT) {
-                                    SafManager.deleteSafDocument(app, srcUri)
-                                }
-                                successCount++
-                            }
-                            return@forEachIndexed
-                        }
-
-                        val src = File(item.path)
-                        if (!src.exists()) return@forEachIndexed
-                        val srcCanonical = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
-                        val srcParentCanonical = runCatching { src.parentFile?.canonicalPath }.getOrNull()
-
-                        if (src.isDirectory && (targetCanonical == srcCanonical || targetCanonical.startsWith(srcCanonical + File.separator))) {
-                            skippedSameOrNested++
-                            return@forEachIndexed
-                        }
-                        if (clip.action == ClipboardAction.CUT && srcParentCanonical == targetCanonical) {
-                            skippedSameOrNested++
-                            return@forEachIndexed
-                        }
-
-                        val res = if (clip.action == ClipboardAction.COPY) {
-                            FileOperations.copyFileOrDirectory(src, targetDirectory)
-                        } else {
-                            FileOperations.moveFileOrDirectory(src, targetDirectory)
-                        }
-                        if (res.isSuccess) successCount++
+                    if (clip.action == ClipboardAction.CUT && srcParentCanonical == targetCanonical) {
+                        skippedSameOrNested++
+                        return@forEachIndexed
                     }
+
+                    val res = if (clip.action == ClipboardAction.COPY) {
+                        FileOperations.copyFileOrDirectory(src, targetDirectory)
+                    } else {
+                        FileOperations.moveFileOrDirectory(src, targetDirectory)
+                    }
+                    if (res.isSuccess) successCount++
                 }
             }
 
-            val targetName = safTarget?.displayName ?: targetDirectory.name.ifEmpty { targetDirectory.absolutePath }
+            _operationProgress.value = OperationProgress(isRunning = false)
+            val targetName = targetDirectory.name.ifEmpty { targetDirectory.absolutePath }
             when {
                 successCount > 0 -> {
                     val verb = if (clip.action == ClipboardAction.COPY) "Đã sao chép" else "Đã di chuyển"
                     _statusMessage.value = "$verb $successCount mục vào $targetName"
                     if (clip.action == ClipboardAction.CUT) clearClipboard()
-                    if (safTarget != null) {
-                        loadSafDirectory(safTarget.treeUri, safTarget.currentDocUri)
-                    } else {
-                        loadDirectory(_currentDirectory.value)
-                    }
+                    loadDirectory(_currentDirectory.value)
                     if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
                 }
                 skippedSameOrNested > 0 -> {
@@ -1386,7 +1083,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _statusMessage.value = "Không thể xử lý tệp"
                 }
             }
-            _operationProgress.value = OperationProgress(isRunning = false)
         }
     }
 
@@ -1411,8 +1107,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var successCount = 0
             var skippedCount = 0
             val succeededPaths = mutableListOf<String>()
-            val app = getApplication<Application>()
-            val safLoc = _currentSafLocation.value
 
             withContext(Dispatchers.IO) {
                 targetDir.mkdirs()
@@ -1429,24 +1123,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             progress = (index + 1).toFloat() / items.size.toFloat()
                         )
                     }
-                    if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                        val srcUri = item.uri ?: Uri.parse(item.path)
-                        val res = SafManager.copySafDocToLocalDir(
-                            context = app,
-                            treeUri = safLoc?.treeUri,
-                            sourceDocUri = srcUri,
-                            sourceName = item.name,
-                            isDir = item.isDirectory,
-                            targetDir = targetDir
-                        )
-                        if (res.isSuccess) {
-                            if (isMove) SafManager.deleteSafDocument(app, srcUri)
-                            successCount++
-                            succeededPaths.add(item.path)
-                        }
-                        return@forEachIndexed
-                    }
-
                     val src = File(item.path)
                     if (!src.exists()) return@forEachIndexed
 
@@ -1482,11 +1158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val verb = if (isMove) "Đã di chuyển" else "Đã sao chép"
                     val skipNote = if (skippedCount > 0) " (bỏ qua $skippedCount mục trùng/lồng)" else ""
                     _statusMessage.value = "$verb $successCount/${items.size} mục vào $targetName$skipNote"
-                    if (safLoc != null) {
-                        loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                    } else {
-                        loadDirectory(_currentDirectory.value)
-                    }
+                    loadDirectory(_currentDirectory.value)
                     if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
                     CrossWindowTransferBus.emit(
                         CrossWindowTransferEvent(
@@ -1508,8 +1180,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun moveOrCopySingleItem(item: FileItem, targetDir: File, isMove: Boolean) {
-        val app = getApplication<Application>()
-        val safLoc = _currentSafLocation.value
         viewModelScope.launch {
             _operationProgress.value = OperationProgress(
                 isRunning = true,
@@ -1521,22 +1191,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             var skipped = false
             val ok = withContext(Dispatchers.IO) {
-                if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                    val srcUri = item.uri ?: Uri.parse(item.path)
-                    val res = SafManager.copySafDocToLocalDir(
-                        context = app,
-                        treeUri = safLoc?.treeUri,
-                        sourceDocUri = srcUri,
-                        sourceName = item.name,
-                        isDir = item.isDirectory,
-                        targetDir = targetDir
-                    )
-                    if (res.isSuccess && isMove) {
-                        SafManager.deleteSafDocument(app, srcUri)
-                    }
-                    return@withContext res.isSuccess
-                }
-
                 val src = File(item.path)
                 if (!src.exists()) return@withContext false
                 targetDir.mkdirs()
@@ -1565,11 +1219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 ok -> {
                     _statusMessage.value = if (isMove) "Đã di chuyển ${item.name} vào $targetName" else "Đã sao chép ${item.name} vào $targetName"
-                    if (safLoc != null) {
-                        loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                    } else {
-                        loadDirectory(_currentDirectory.value)
-                    }
+                    loadDirectory(_currentDirectory.value)
                     if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
                 }
                 skipped -> {
@@ -1583,34 +1233,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openFile(fileItem: FileItem) {
-        if (fileItem.uri != null || SafManager.isSafUriString(fileItem.path)) {
-            val uri = fileItem.uri ?: Uri.parse(fileItem.path)
-            if (fileItem.isDirectory) {
-                _activeCategoryTitle.value = null
-                enterSafDirectory(uri)
-                navigateTo(ScreenDestination.Files)
-                return
-            }
-            viewModelScope.launch {
-                _operationProgress.value = OperationProgress(
-                    isRunning = true,
-                    title = "Đang đọc ${fileItem.name} qua SAF...",
-                    totalFiles = 1,
-                    currentFileIndex = 1,
-                    currentFileName = fileItem.name,
-                    progress = 0.5f
-                )
-                val cachedRes = SafManager.materializeSafUriToCache(getApplication(), uri, fileItem.name)
-                _operationProgress.value = OperationProgress(isRunning = false)
-                cachedRes.onSuccess { localFile ->
-                    openLocalFileInViewer(localFile, fileItem.fileType, fileItem.extension)
-                }.onFailure { err ->
-                    _statusMessage.value = err.message ?: "Không thể mở tệp SAF"
-                }
-            }
-            return
-        }
-
         val file = File(fileItem.path)
         if (!file.exists()) {
             _statusMessage.value = "Tệp không tồn tại"
@@ -1625,49 +1247,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         addRecentFile(file)
-        openLocalFileInViewer(file, fileItem.fileType, fileItem.extension)
-    }
 
-    fun handlePickedSafFile(uri: Uri) {
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            val meta = withContext(Dispatchers.IO) { SafManager.querySingleDocumentInfo(app, uri) }
-            val fileName = meta?.displayName ?: "saf_document"
-            _operationProgress.value = OperationProgress(
-                isRunning = true,
-                title = "Đang mở $fileName qua SAF...",
-                totalFiles = 1,
-                currentFileIndex = 1,
-                currentFileName = fileName,
-                progress = 0.5f
-            )
-            val cachedRes = SafManager.materializeSafUriToCache(app, uri, fileName)
-            _operationProgress.value = OperationProgress(isRunning = false)
-            cachedRes.onSuccess { localFile ->
-                val ext = FileUtils.getExtension(localFile.name)
-                val detectedType = FileUtils.detectFileType(localFile)
-                openLocalFileInViewer(localFile, detectedType, ext)
-            }.onFailure { err ->
-                _statusMessage.value = err.message ?: "Không thể mở tệp đã chọn qua SAF"
-            }
-        }
-    }
-
-    private fun openLocalFileInViewer(file: File, fileType: FileType, extension: String) {
-        when (fileType) {
+        when (fileItem.fileType) {
             FileType.APK -> navigateTo(ScreenDestination.ApkInspector(file))
             FileType.DATABASE -> navigateTo(ScreenDestination.SqliteViewer(file))
             FileType.ARCHIVE -> navigateTo(ScreenDestination.ArchiveViewer(file))
             FileType.TEXT_CODE -> {
-                if (extension == "ts" && !FileUtils.isLikelyTextFile(file)) {
+                if (fileItem.extension == "ts" && !FileUtils.isLikelyTextFile(file)) {
                     navigateTo(ScreenDestination.MediaViewer(file, FileType.VIDEO))
                 } else {
                     navigateTo(ScreenDestination.TextViewer(file))
                 }
             }
-            FileType.IMAGE, FileType.AUDIO, FileType.VIDEO -> navigateTo(ScreenDestination.MediaViewer(file, fileType))
+            FileType.IMAGE, FileType.AUDIO, FileType.VIDEO -> navigateTo(ScreenDestination.MediaViewer(file, fileItem.fileType))
             FileType.GAME_DATA -> {
-                when (extension) {
+                val ext = fileItem.extension
+                when (ext) {
                     "obb", "zip" -> navigateTo(ScreenDestination.ArchiveViewer(file))
                     "db", "sqlite" -> navigateTo(ScreenDestination.SqliteViewer(file))
                     "json", "xml", "txt", "ini", "cfg", "txs", "ts", "css", "bat" -> navigateTo(ScreenDestination.TextViewer(file))
@@ -1692,19 +1287,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createFolder(name: String, inSecondaryPane: Boolean = false) {
-        val safLoc = if (!inSecondaryPane) _currentSafLocation.value else null
-        if (safLoc != null) {
-            viewModelScope.launch {
-                val res = SafManager.createSafFolder(getApplication(), safLoc.currentDocUri, name)
-                if (res.isSuccess) {
-                    _statusMessage.value = "Đã tạo thư mục: $name"
-                    loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                } else {
-                    _statusMessage.value = res.exceptionOrNull()?.message ?: "Không thể tạo thư mục qua SAF"
-                }
-            }
-            return
-        }
         val target = if (inSecondaryPane) _secondaryDirectory.value else _currentDirectory.value
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -1720,19 +1302,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun createFile(name: String, inSecondaryPane: Boolean = false) {
-        val safLoc = if (!inSecondaryPane) _currentSafLocation.value else null
-        if (safLoc != null) {
-            viewModelScope.launch {
-                val res = SafManager.createSafFile(getApplication(), safLoc.currentDocUri, name)
-                if (res.isSuccess) {
-                    _statusMessage.value = "Đã tạo tệp: $name"
-                    loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                } else {
-                    _statusMessage.value = res.exceptionOrNull()?.message ?: "Không thể tạo tệp qua SAF"
-                }
-            }
-            return
-        }
         val target = if (inSecondaryPane) _secondaryDirectory.value else _currentDirectory.value
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -1748,24 +1317,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun renameFile(item: FileItem, newName: String) {
-        if (item.uri != null || SafManager.isSafUriString(item.path)) {
-            val uri = item.uri ?: Uri.parse(item.path)
-            val safLoc = _currentSafLocation.value
-            viewModelScope.launch {
-                val res = SafManager.renameSafDocument(getApplication(), uri, newName)
-                if (res.isSuccess) {
-                    _statusMessage.value = "Đã đổi tên thành công"
-                    if (safLoc != null) {
-                        loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                    } else {
-                        loadDirectory(_currentDirectory.value)
-                    }
-                } else {
-                    _statusMessage.value = res.exceptionOrNull()?.message ?: "Không thể đổi tên qua SAF"
-                }
-            }
-            return
-        }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 FileOperations.rename(File(item.path), newName)
@@ -1787,8 +1338,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val safLoc = _currentSafLocation.value
-        val app = getApplication<Application>()
         viewModelScope.launch {
             _operationProgress.value = OperationProgress(
                 isRunning = true,
@@ -1810,11 +1359,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             progress = if (items.isNotEmpty()) (index + 1).toFloat() / items.size.toFloat() else 1f
                         )
                     }
-                    val res = if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                        SafManager.deleteSafDocument(app, item.uri ?: Uri.parse(item.path))
-                    } else {
-                        FileOperations.deleteRecursively(File(item.path))
-                    }
+                    val res = FileOperations.deleteRecursively(File(item.path))
                     if (res.isSuccess && res.getOrDefault(false)) {
                         deletedCount++
                         deletedPaths.add(item.path)
@@ -1825,13 +1370,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _operationProgress.value = OperationProgress(isRunning = false)
             if (_isMultiSelectMode.value) clearSelection()
             _statusMessage.value = "Đã xóa $deletedCount/${items.size} tệp/thư mục"
-            if (safLoc != null) {
-                loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-            } else {
-                loadDirectory(_currentDirectory.value)
-            }
+            loadDirectory(_currentDirectory.value)
             if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
-            if (deletedPaths.isNotEmpty() && safLoc == null) {
+            if (deletedPaths.isNotEmpty()) {
                 CrossWindowTransferBus.emit(
                     CrossWindowTransferEvent(
                         sourcePaths = deletedPaths,
@@ -1850,23 +1391,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteSingleFile(item: FileItem) {
-        val safLoc = _currentSafLocation.value
-        val app = getApplication<Application>()
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                if (item.uri != null || SafManager.isSafUriString(item.path)) {
-                    SafManager.deleteSafDocument(app, item.uri ?: Uri.parse(item.path))
-                } else {
-                    FileOperations.deleteRecursively(File(item.path))
-                }
+                FileOperations.deleteRecursively(File(item.path))
             }
             if (res.isSuccess && res.getOrDefault(false)) {
                 _statusMessage.value = "Đã xóa ${item.name}"
-                if (safLoc != null) {
-                    loadSafDirectory(safLoc.treeUri, safLoc.currentDocUri)
-                } else {
-                    loadDirectory(_currentDirectory.value)
-                }
+                loadDirectory(_currentDirectory.value)
                 if (_isDualPaneMode.value) loadSecondaryDirectory(_secondaryDirectory.value)
             } else {
                 _statusMessage.value = "Không thể xóa tệp"
@@ -2083,37 +1614,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleSafUri(uri: Uri, openAfterGrant: Boolean = false) {
-        val app = getApplication<Application>()
-        SafManager.takePersistableUriPermission(app, uri)
-        refreshSafFolders()
-        _hasStoragePermission.value = StoragePermissionHelper.hasSafAccess(app)
+    fun handleSafUri(uri: Uri) {
+        SafManager.takePersistableUriPermission(getApplication(), uri)
+        _statusMessage.value = "Đã cấp quyền truy cập qua SAF"
         refreshStorageVolumes()
-        _statusMessage.value = "Đã cấp quyền truy cập thư mục qua SAF"
-        if (openAfterGrant) {
-            val entry = _persistedSafFolders.value.find { it.treeUri == uri }
-                ?: SafManager.SafFolderEntry(
-                    treeUri = uri,
-                    rootDocUri = SafManager.buildTreeRootDocumentUri(uri),
-                    rootDocId = "",
-                    displayName = "Thư mục SAF",
-                    isWritable = true
-                )
-            openSafRoot(entry)
-        }
-    }
-
-    fun revokeSafFolder(treeUri: Uri) {
-        val app = getApplication<Application>()
-        SafManager.releaseSafUriPermission(app, treeUri)
-        refreshSafFolders()
-        _hasStoragePermission.value = StoragePermissionHelper.hasSafAccess(app)
-        if (_currentSafLocation.value?.treeUri == treeUri) {
-            _currentSafLocation.value = null
-            _safBackStack.clear()
-            loadDirectory(_currentDirectory.value)
-        }
-        _statusMessage.value = "Đã thu hồi quyền thư mục SAF"
     }
 
     fun clearStatusMessage() {

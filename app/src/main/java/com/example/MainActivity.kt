@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,8 +32,8 @@ import com.example.filemanager.ui.explorer.FileExplorerScreen
 import com.example.filemanager.ui.gamedata.GameDataScreen
 import com.example.filemanager.ui.home.HomeScreen
 import com.example.filemanager.ui.settings.SettingsScreen
+import com.example.filemanager.ui.source.SourcePackageScreen
 import com.example.filemanager.ui.viewers.*
-import com.example.filemanager.utils.FileUtils
 import com.example.filemanager.viewmodel.AppOrientationMode
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.filemanager.viewmodel.ScreenDestination
@@ -44,8 +43,7 @@ data class BottomNavItem(
     val title: String,
     val destination: ScreenDestination,
     val icon: ImageVector,
-    val accentColor: Color,
-    val testTag: String
+    val accentColor: Color
 )
 
 class MainActivity : ComponentActivity() {
@@ -90,10 +88,6 @@ fun MainAppContainer(viewModel: MainViewModel) {
     val currentScreen by viewModel.currentScreen.collectAsState()
     val currentDir by viewModel.currentDirectory.collectAsState()
     val orientationMode by viewModel.orientationMode.collectAsState()
-    val analyzerSubView by viewModel.analyzerSubView.collectAsState()
-    val analyzerSelectedCategory by viewModel.analyzerSelectedCategory.collectAsState()
-    val analyzerSelectedFolderPath by viewModel.analyzerSelectedFolderPath.collectAsState()
-    val analyzerStorageSnapshot by viewModel.analyzerStorageSnapshot.collectAsState()
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? Activity
@@ -140,14 +134,19 @@ fun MainAppContainer(viewModel: MainViewModel) {
 
     val bottomNavItems = remember {
         listOf(
-            BottomNavItem("Trang chủ", ScreenDestination.Home, Icons.Default.Home, CyanGlow, "bottom_nav_home"),
-            BottomNavItem("Tệp", ScreenDestination.Files, Icons.Default.Folder, GoldAccent, "bottom_nav_files")
+            BottomNavItem("Trang chủ", ScreenDestination.Home, Icons.Default.Home, CyanGlow),
+            BottomNavItem("Tệp", ScreenDestination.Files, Icons.Default.Folder, GoldAccent),
+            BottomNavItem("Công cụ", ScreenDestination.Analyzer, Icons.Default.Build, VioletGlow),
+            BottomNavItem("Mã nguồn", ScreenDestination.SourcePackage, Icons.Default.Inventory2, CyanGlow)
         )
     }
 
-    // Navigation bar/rail is shown on Home screen.
-    // On Files screen and sub-tools/viewers, nav remains hidden to maximize workspace.
-    val showNav = currentScreen is ScreenDestination.Home
+    // Navigation bar/rail is shown on Home, Analyzer, and SourcePackage screens.
+    // On Files screen, nav remains hidden to maximize screen area for files.
+    val showNav = (currentScreen is ScreenDestination.Home ||
+        currentScreen is ScreenDestination.Analyzer ||
+        currentScreen is ScreenDestination.SourcePackage) &&
+        currentScreen !is ScreenDestination.Files
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
@@ -175,6 +174,8 @@ fun MainAppContainer(viewModel: MainViewModel) {
                                     val isSelected = when (item.destination) {
                                         is ScreenDestination.Home -> currentScreen is ScreenDestination.Home
                                         is ScreenDestination.Files -> currentScreen is ScreenDestination.Files
+                                        is ScreenDestination.Analyzer -> currentScreen is ScreenDestination.Analyzer
+                                        is ScreenDestination.SourcePackage -> currentScreen is ScreenDestination.SourcePackage
                                         else -> false
                                     }
 
@@ -182,7 +183,6 @@ fun MainAppContainer(viewModel: MainViewModel) {
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
-                                            .testTag(item.testTag)
                                             .clickable { viewModel.navigateTo(item.destination) },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -250,6 +250,8 @@ fun MainAppContainer(viewModel: MainViewModel) {
                                 val isSelected = when (item.destination) {
                                     is ScreenDestination.Home -> currentScreen is ScreenDestination.Home
                                     is ScreenDestination.Files -> currentScreen is ScreenDestination.Files
+                                    is ScreenDestination.Analyzer -> currentScreen is ScreenDestination.Analyzer
+                                    is ScreenDestination.SourcePackage -> currentScreen is ScreenDestination.SourcePackage
                                     else -> false
                                 }
                                 Column(
@@ -257,7 +259,6 @@ fun MainAppContainer(viewModel: MainViewModel) {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .testTag(item.testTag)
                                         .clickable { viewModel.navigateTo(item.destination) }
                                         .padding(vertical = 8.dp)
                                 ) {
@@ -297,7 +298,7 @@ fun MainAppContainer(viewModel: MainViewModel) {
                             viewModel.loadDirectory(dir)
                             viewModel.navigateTo(ScreenDestination.Files)
                         },
-                        onNavigateToAnalyzer = { viewModel.openAnalyzerHub() },
+                        onNavigateToSourcePackage = { viewModel.navigateTo(ScreenDestination.SourcePackage) },
                         onNavigateToSettings = { viewModel.navigateTo(ScreenDestination.Settings) }
                     )
                 }
@@ -328,24 +329,26 @@ fun MainAppContainer(viewModel: MainViewModel) {
                         onOpenHexViewer = { file -> viewModel.navigateTo(ScreenDestination.HexViewer(file)) },
                         onOpenApkInspector = { file -> viewModel.navigateTo(ScreenDestination.ApkInspector(file)) },
                         onOpenDatabaseViewer = { file -> viewModel.navigateTo(ScreenDestination.SqliteViewer(file)) },
-                        onOpenGameData = { viewModel.navigateTo(ScreenDestination.GameData) },
-                        onOpenFile = { file -> viewModel.openFile(FileUtils.fileToFileItem(file)) },
-                        onOpenFolderInExplorer = { dir -> viewModel.openStorageRoot(dir) },
-                        activeSubView = analyzerSubView,
-                        onActiveSubViewChange = { viewModel.setAnalyzerSubView(it) },
-                        selectedStorageCategory = analyzerSelectedCategory,
-                        onSelectedStorageCategoryChange = { viewModel.setAnalyzerSelectedCategory(it) },
-                        selectedFolderPath = analyzerSelectedFolderPath,
-                        onSelectedFolderPathChange = { viewModel.setAnalyzerSelectedFolderPath(it) },
-                        cachedStorageSnapshot = analyzerStorageSnapshot,
-                        onStorageSnapshotUpdated = { viewModel.updateAnalyzerStorageSnapshot(it) }
+                        onOpenGameData = { viewModel.navigateTo(ScreenDestination.GameData) }
+                    )
+                }
+
+                is ScreenDestination.SourcePackage -> {
+                    SourcePackageScreen(
+                        viewModel = viewModel,
+                        onBack = { viewModel.navigateBack() },
+                        onOpenArchiveViewer = { file -> viewModel.navigateTo(ScreenDestination.ArchiveViewer(file)) },
+                        onOpenFolderInExplorer = { dir ->
+                            viewModel.openStorageRoot(dir)
+                        }
                     )
                 }
 
                 is ScreenDestination.Settings -> {
                     SettingsScreen(
                         viewModel = viewModel,
-                        onBack = { viewModel.navigateBack() }
+                        onBack = { viewModel.navigateBack() },
+                        onNavigateToSourcePackage = { viewModel.navigateTo(ScreenDestination.SourcePackage) }
                     )
                 }
 
