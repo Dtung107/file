@@ -93,7 +93,11 @@ import com.example.filemanager.utils.rememberStoragePermissionState
 import com.example.filemanager.viewmodel.DualPaneSplit
 import com.example.filemanager.viewmodel.MainViewModel
 import com.example.filemanager.viewmodel.ScreenDestination
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -115,14 +119,12 @@ fun FileExplorerScreen(
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     // Primary pane state
     val currentDir by viewModel.currentDirectory.collectAsState()
     val activeCategoryTitle by viewModel.activeCategoryTitle.collectAsState()
     val fileItems by viewModel.fileItems.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
-    val storageVolumes by viewModel.storageVolumes.collectAsState()
 
     // Dual pane state
     val isDualPane by viewModel.isDualPaneMode.collectAsState()
@@ -248,6 +250,16 @@ fun FileExplorerScreen(
         viewModel.clearSelection()
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, currentDir, secondaryDir, isDualPane, activeCategoryTitle) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(2000L)
+                viewModel.refreshCurrentDirectorySilent()
+            }
+        }
+    }
+
     LaunchedEffect(statusMessage) {
         statusMessage?.let {
             snackbarHostState.showSnackbar(it)
@@ -258,9 +270,7 @@ fun FileExplorerScreen(
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
 
     BackHandler {
-        if (drawerState.isOpen) {
-            coroutineScope.launch { drawerState.close() }
-        } else if (isSelectionActive) {
+        if (isSelectionActive) {
             viewModel.clearSelection()
         } else if (isSearching) {
             isSearching = false
@@ -308,144 +318,7 @@ fun FileExplorerScreen(
         if (isDualPane && activePaneIndex == 1) displayedSecondaryItems else displayedItems
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = CharcoalSurface,
-                drawerContentColor = TextPrimary
-            ) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Folder,
-                        contentDescription = null,
-                        tint = Color(0xFFFFB300),
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "FILE MANAGER PRO",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Advanced Data Explorer",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = DocumentsUIDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Home, null, tint = ElectricBlue) },
-                    label = { Text("Trang chủ tổng quan", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        viewModel.navigateTo(ScreenDestination.Home)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Build, null, tint = CyanAccent) },
-                    label = { Text("Công cụ phân tích bộ nhớ", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        viewModel.navigateTo(ScreenDestination.Analyzer)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                HorizontalDivider(color = DocumentsUIDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-                Text(
-                    text = "VỊ TRÍ BỘ NHỚ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    fontWeight = FontWeight.Bold
-                )
-
-                storageVolumes.forEach { vol ->
-                    NavigationDrawerItem(
-                        icon = { Icon(if (vol.isRemovable) Icons.Default.SdCard else Icons.Default.PhoneAndroid, null, tint = if (vol.isRemovable) CyanAccent else Color(0xFFFFB300)) },
-                        label = {
-                            Column {
-                                Text(if (vol.isPrimary) (android.os.Build.MODEL.ifEmpty { vol.name }) else vol.name, color = TextPrimary)
-                                Text(
-                                    "${FileItem.formatBytes(vol.freeBytes)} trống / ${FileItem.formatBytes(vol.totalBytes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted
-                                )
-                            }
-                        },
-                        selected = currentDir.absolutePath == vol.path,
-                        onClick = {
-                            viewModel.openStorageRoot(File(vol.path))
-                            coroutineScope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                }
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.AddCircleOutline, null, tint = ElectricBlue) },
-                    label = { Text("Mở thêm thư mục SAF / USB OTG", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        safLauncher.launch(null)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                HorizontalDivider(color = DocumentsUIDivider, modifier = Modifier.padding(vertical = 8.dp))
-
-                Text(
-                    text = "TÍNH NĂNG NÂNG CAO",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    fontWeight = FontWeight.Bold
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Launch, null, tint = CyanAccent) },
-                    label = { Text("Mở cửa sổ mới (2 ứng dụng độc lập)", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        openNewAppWindow(context, currentDir.absolutePath)
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
-                NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Wifi, null, tint = ColorSuccessGreen) },
-                    label = { Text("Kết nối & Chia sẻ tệp Wi-Fi", color = TextPrimary) },
-                    selected = false,
-                    onClick = {
-                        coroutineScope.launch { drawerState.close() }
-                        showConnectionsDialog = true
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-            }
-        }
-    ) {
-        Scaffold(
+    Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 if (isSelectionActive) {
@@ -648,10 +521,11 @@ fun FileExplorerScreen(
                 TopAppBar(
                     windowInsets = WindowInsets.statusBars,
                     navigationIcon = {
-                        IconButton(onClick = {
-                            coroutineScope.launch { drawerState.open() }
-                        }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menu ngăn kéo", tint = TextPrimary)
+                        IconButton(
+                            onClick = { viewModel.navigateTo(ScreenDestination.Home) },
+                            modifier = Modifier.testTag("explorer_home_menu_button")
+                        ) {
+                            Icon(Icons.Default.Menu, contentDescription = "Trang chủ tổng quan", tint = TextPrimary)
                         }
                     },
                     title = {
@@ -673,7 +547,7 @@ fun FileExplorerScreen(
                         } else {
                             Column(
                                 modifier = Modifier.clickable {
-                                    coroutineScope.launch { drawerState.open() }
+                                    viewModel.navigateTo(ScreenDestination.Home)
                                 }
                             ) {
                                 val currentTitle = activeCategoryTitle ?: if (currentDir.absolutePath == android.os.Environment.getExternalStorageDirectory().absolutePath) primaryDisplayName else currentDir.name
@@ -826,6 +700,22 @@ fun FileExplorerScreen(
                                     onClick = {
                                         showMoreMenu = false
                                         viewModel.toggleDefaultStartupFolder(activeDir)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Mở thêm thư mục SAF / USB OTG", color = ElectricBlue) },
+                                    leadingIcon = { Icon(Icons.Default.AddCircleOutline, null, tint = ElectricBlue) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        safLauncher.launch(null)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Phân tích bộ nhớ & Công cụ", color = CyanGlow) },
+                                    leadingIcon = { Icon(Icons.Default.PieChart, null, tint = CyanGlow) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.openAnalyzerHub()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -1010,63 +900,15 @@ fun FileExplorerScreen(
                     }
                 }
 
-                // Bright Breadcrumb Path Bar + Set as Default Startup Folder toggle
+                // Bright Breadcrumb Path Bar
                 if (activeCategoryTitle == null) {
-                    Row(
+                    PathBreadcrumbsBar(
+                        currentDir = currentDir,
+                        onNavigateTo = { viewModel.enterDirectory(it) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PathBreadcrumbsBar(
-                            currentDir = currentDir,
-                            onNavigateTo = { viewModel.enterDirectory(it) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = if (isCurrentDirStartupDefault) {
-                                ColorSuccessGreen.copy(alpha = 0.16f)
-                            } else {
-                                Color(0xFF0E223D)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isCurrentDirStartupDefault) {
-                                    ColorSuccessGreen.copy(alpha = 0.7f)
-                                } else {
-                                    Color(0xFF64E9FF).copy(alpha = 0.55f)
-                                }
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .wrapContentWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { viewModel.toggleDefaultStartupFolder(activeDir) }
-                                .testTag("set_default_startup_folder_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isCurrentDirStartupDefault) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
-                                    contentDescription = if (isCurrentDirStartupDefault) "Đang mở mặc định khi khởi động" else "Đặt làm mặc định khi mở ứng dụng",
-                                    tint = if (isCurrentDirStartupDefault) ColorSuccessGreen else Color(0xFFFFDF6B),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (isCurrentDirStartupDefault) "Mặc định" else "Đặt mặc định",
-                                    color = if (isCurrentDirStartupDefault) ColorSuccessGreen else Color(0xFFF3F8FF),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                    )
                 }
 
                 if (!hasAllFilesAccess) {
@@ -1555,7 +1397,6 @@ fun FileExplorerScreen(
                         }
                     }
                 }
-            }
             }
         }
     }
